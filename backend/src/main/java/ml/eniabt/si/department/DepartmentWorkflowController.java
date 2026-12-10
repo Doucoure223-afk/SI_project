@@ -706,6 +706,18 @@ public class DepartmentWorkflowController {
         insert into historique_statut_demande (demande_id, ancien_statut, nouveau_statut, auteur_id, motif)
         values (?, ?, ?, ?, ?)
         """, requestId, current, next, actorId, input.reason());
+    UUID studentUserId = jdbc.queryForObject("""
+        select u.id from demande_etudiant d
+        join utilisateur u on u.etudiant_id = d.etudiant_id and u.statut = 'ACTIF'
+        where d.id = ?
+        """, UUID.class, requestId);
+    String requestReference = jdbc.queryForObject(
+        "select reference_unique from demande_etudiant where id = ?", String.class, requestId);
+    jdbc.update("""
+        insert into notification (destinataire_id, demande_id, canal, contenu, statut)
+        values (?, ?, 'PORTAIL', ?, 'NON_LUE')
+        """, studentUserId, requestId,
+        "Le statut de votre demande " + requestReference + " est passé à " + next + ".");
     audit(actorId, "DEPARTMENT_REQUEST_STATUS_CHANGED", "demande_etudiant", requestId,
         current + " → " + next);
     return Map.of("id", requestId, "status", next);

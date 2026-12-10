@@ -60,6 +60,14 @@ public class AnnouncementController {
     return publish(null, announcementId, input, authentication);
   }
 
+  @PutMapping("/admin/annonces/{announcementId}/cloture")
+  @Transactional
+  public Map<String, Object> closeInstitutionAnnouncement(
+      @PathVariable UUID announcementId, Authentication authentication) {
+    requireAdministrator(authentication);
+    return close(null, announcementId, authentication);
+  }
+
   @GetMapping("/departements/{departmentId}/annonces")
   public List<Map<String, Object>> departmentAnnouncements(
       @PathVariable UUID departmentId, Authentication authentication) {
@@ -92,6 +100,16 @@ public class AnnouncementController {
       Authentication authentication) {
     departmentAccess.verify(departmentId, authentication);
     return publish(departmentId, announcementId, input, authentication);
+  }
+
+  @PutMapping("/departements/{departmentId}/annonces/{announcementId}/cloture")
+  @Transactional
+  public Map<String, Object> closeDepartmentAnnouncement(
+      @PathVariable UUID departmentId,
+      @PathVariable UUID announcementId,
+      Authentication authentication) {
+    departmentAccess.verify(departmentId, authentication);
+    return close(departmentId, announcementId, authentication);
   }
 
   private Map<String, Object> create(
@@ -142,28 +160,45 @@ public class AnnouncementController {
         update annonce set statut = 'PUBLIEE', publie_par_id = ?, date_publication = now()
         where id = ?
         """, actorId, announcementId);
-    Instant startsAt = (Instant) announcement.get("startsAt");
     Instant endsAt = (Instant) announcement.get("endsAt");
-    if (!startsAt.isAfter(Instant.now()) && endsAt.isAfter(Instant.now())) {
-      jdbc.update("""
-          insert into notification
-            (destinataire_id, annonce_id, canal, contenu, statut)
-          select u.id, ?, 'PORTAIL', ?, 'NON_LUE'
-          from utilisateur u
-          join utilisateur_role ur on ur.utilisateur_id = u.id
-          join role r on r.id = ur.role_id and r.code = 'ETUDIANT'
-          join etudiant e on e.id = u.etudiant_id and e.statut = 'ACTIF'
-          join inscription_pedagogique ip on ip.etudiant_id = e.id and ip.statut = 'VALIDEE'
-          join programme_pedagogique p on p.id = ip.programme_id
-          join filiere f on f.id = p.filiere_id
-          where u.statut = 'ACTIF' and ur.date_debut <= current_date
-            and (ur.date_fin is null or ur.date_fin >= current_date)
-            and (cast(? as uuid) is null or f.departement_id = cast(? as uuid))
-          on conflict (annonce_id, destinataire_id) where annonce_id is not null do nothing
-          """, announcementId, announcement.get("title"), departmentId, departmentId);
+    if (!endsAt.isAfter(Instant.now())) {
+      throw conflict("La période de visibilité de cette annonce est déjà terminée.");
     }
+    jdbc.update("""
+        insert into notification
+          (destinataire_id, annonce_id, canal, contenu, statut)
+        select u.id, ?, 'PORTAIL', ?, 'NON_LUE'
+        from utilisateur u
+        join utilisateur_role ur on ur.utilisateur_id = u.id
+        join role r on r.id = ur.role_id and r.code = 'ETUDIANT'
+        join etudiant e on e.id = u.etudiant_id and e.statut = 'ACTIF'
+        join inscription_pedagogique ip on ip.etudiant_id = e.id and ip.statut = 'VALIDEE'
+        join programme_pedagogique p on p.id = ip.programme_id and p.statut = 'ACTIF'
+        join promotion pr on pr.id = ip.promotion_id and pr.statut = 'ACTIVE'
+        join filiere f on f.id = p.filiere_id
+        where u.statut = 'ACTIF' and ur.date_debut <= current_date
+          and (ur.date_fin is null or ur.date_fin >= current_date)
+          and (cast(? as uuid) is null or f.departement_id = cast(? as uuid))
+        on conflict (annonce_id, destinataire_id) where annonce_id is not null do nothing
+        """, announcementId, announcement.get("title"), departmentId, departmentId);
     audit(authentication, "ANNOUNCEMENT_PUBLISHED", announcementId, "Annonce publiée");
     return Map.of("id", announcementId, "status", "PUBLIEE");
+  }
+
+  private Map<String, Object> close(
+      UUID departmentId, UUID announcementId, Authentication authentication) {
+    String currentStatus = jdbc.query("""
+        select statut from annonce
+        where id = ? and departement_id is not distinct from ?
+        for update
+        """, rs -> rs.next() ? rs.getString("statut") : null, announcementId, departmentId);
+    if (currentStatus == null) throw notFound("Annonce introuvable dans ce périmètre.");
+    if (!"PUBLIEE".equals(currentStatus)) {
+      throw conflict("Seule une annonce publiée peut être clôturée.");
+    }
+    jdbc.update("update annonce set statut = 'CLOTUREE' where id = ?", announcementId);
+    audit(authentication, "ANNOUNCEMENT_CLOSED", announcementId, "Annonce clôturée");
+    return Map.of("id", announcementId, "status", "CLOTUREE");
   }
 
   private void requireAdministrator(Authentication authentication) {

@@ -671,6 +671,28 @@ export const departmentWorkflowApi = {
   requests: (id: string) => request<DepartmentRequest[]>(`/departements/${id}/demandes`),
   changeRequestStatus: (id: string, requestId: string, status: string, reason: string) =>
     request<{ id: string; status: string }>(`/departements/${id}/demandes/${requestId}/statut`, { method: 'PUT', body: JSON.stringify({ status, reason }) }),
+  requestMessages: (id: string, requestId: string) =>
+    request<RequestMessage[]>(`/departements/${id}/demandes/${requestId}/messages`),
+  requestHistory: (id: string, requestId: string) =>
+    request<RequestStatusHistory[]>(`/departements/${id}/demandes/${requestId}/historique`),
+  sendRequestMessage: (id: string, requestId: string, content: string, type: 'MESSAGE' | 'DEMANDE_COMPLEMENT') =>
+    request<{ id: string; status: string }>(`/departements/${id}/demandes/${requestId}/messages`, {
+      method: 'POST', body: JSON.stringify({ content, type }),
+    }),
+  requestAttachments: (id: string, requestId: string) =>
+    request<RequestAttachment[]>(`/departements/${id}/demandes/${requestId}/pieces`),
+  uploadRequestAttachment: async (id: string, requestId: string, file: File, comment: string) => {
+    const data = new FormData()
+    data.append('file', file)
+    if (comment.trim()) data.append('comment', comment.trim())
+    const response = await fetch(`${apiUrl}/departements/${id}/demandes/${requestId}/pieces`, {
+      method: 'POST', headers: authorization ? { Authorization: authorization } : {}, body: data,
+    })
+    if (!response.ok) throw new Error((await response.text()) || 'Ajout de la pièce jointe impossible.')
+    return response.json() as Promise<{ id: string; status: string }>
+  },
+  downloadRequestAttachment: (id: string, requestId: string, attachmentId: string, fileName: string) =>
+    downloadRequestAttachment(`/departements/${id}/demandes/${requestId}/pieces/${attachmentId}`, fileName),
   report: (id: string) => request<DepartmentReport>(`/departements/${id}/rapports`),
 }
 
@@ -721,6 +743,45 @@ export type StudentRequest = {
   type: string
   department: string | null
 }
+export type RequestMessage = {
+  id: string
+  contenu: string
+  date_envoi: string
+  type_echange: string
+  auteur: string
+}
+export type RequestStatusHistory = {
+  id: string
+  ancien_statut: string | null
+  nouveau_statut: string
+  date_changement: string
+  motif: string | null
+  auteur: string | null
+}
+export type RequestAttachment = {
+  id: string
+  categorie_piece: string | null
+  commentaire: string | null
+  date_ajout: string
+  statut_verification: string | null
+  nom_original: string
+  mime_type: string
+  taille_octets: number
+  ajoute_par: string | null
+}
+
+async function downloadRequestAttachment(path: string, fileName: string) {
+  const response = await fetch(`${apiUrl}${path}`, {
+    headers: authorization ? { Authorization: authorization } : {},
+  })
+  if (!response.ok) throw new Error((await response.text()) || 'Téléchargement de la pièce jointe impossible.')
+  const url = URL.createObjectURL(await response.blob())
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = fileName
+  anchor.click()
+  URL.revokeObjectURL(url)
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${apiUrl}${path}`, { headers: { 'Content-Type': 'application/json', ...(authorization ? { Authorization: authorization } : {}) }, ...init })
@@ -740,6 +801,8 @@ export const administrationApi = {
     request<{ id: string; status: string }>('/admin/annonces', { method: 'POST', body: JSON.stringify(input) }),
   publishAnnouncement: (id: string) =>
     request<{ id: string; status: string }>(`/admin/annonces/${id}/publication`, { method: 'PUT' }),
+  closeAnnouncement: (id: string) =>
+    request<{ id: string; status: string }>(`/admin/annonces/${id}/cloture`, { method: 'PUT' }),
   columns: (resource: string) => request<Column[]>(`/admin/${resource}/columns`),
   rows: (resource: string) => request<Record<string, unknown>[]>(`/admin/${resource}`),
   create: (resource: string, values: Record<string, string>) => request(`/admin/${resource}`, { method: 'POST', body: JSON.stringify(values) }),
@@ -796,6 +859,10 @@ export const departmentAnnouncementApi = {
     request<{ id: string; status: string }>(
       `/departements/${departmentId}/annonces/${announcementId}/publication`, { method: 'PUT' },
     ),
+  close: (departmentId: string, announcementId: string) =>
+    request<{ id: string; status: string }>(
+      `/departements/${departmentId}/annonces/${announcementId}/cloture`, { method: 'PUT' },
+    ),
 }
 
 export const studentPortalApi = {
@@ -805,6 +872,28 @@ export const studentPortalApi = {
     academicYears: StudentRequestReference[]
   }>('/etudiants/me/demandes/references'),
   listRequests: () => request<StudentRequest[]>('/etudiants/me/demandes'),
+  requestMessages: (requestId: string) =>
+    request<RequestMessage[]>(`/etudiants/me/demandes/${requestId}/messages`),
+  requestHistory: (requestId: string) =>
+    request<RequestStatusHistory[]>(`/etudiants/me/demandes/${requestId}/historique`),
+  sendRequestMessage: (requestId: string, content: string) =>
+    request<{ id: string; status: string }>(`/etudiants/me/demandes/${requestId}/messages`, {
+      method: 'POST', body: JSON.stringify({ content }),
+    }),
+  requestAttachments: (requestId: string) =>
+    request<RequestAttachment[]>(`/etudiants/me/demandes/${requestId}/pieces`),
+  uploadRequestAttachment: async (requestId: string, file: File, comment: string) => {
+    const data = new FormData()
+    data.append('file', file)
+    if (comment.trim()) data.append('comment', comment.trim())
+    const response = await fetch(`${apiUrl}/etudiants/me/demandes/${requestId}/pieces`, {
+      method: 'POST', headers: authorization ? { Authorization: authorization } : {}, body: data,
+    })
+    if (!response.ok) throw new Error((await response.text()) || 'Ajout de la pièce jointe impossible.')
+    return response.json() as Promise<{ id: string; status: string }>
+  },
+  downloadRequestAttachment: (requestId: string, attachmentId: string, fileName: string) =>
+    downloadRequestAttachment(`/etudiants/me/demandes/${requestId}/pieces/${attachmentId}`, fileName),
   announcements: () => request<StudentAnnouncement[]>('/etudiants/me/annonces'),
   timetable: () => request<StudentTimetableSession[]>('/etudiants/me/emploi-du-temps'),
   notifications: () => request<PortalNotification[]>('/etudiants/me/notifications'),

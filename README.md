@@ -54,6 +54,26 @@ via `/api/departements/{departmentId}/...`. Les anciennes routes globales
 `/api/workflows/**` sont volontairement refusées : leur import/calcul pouvait
 écraser des données ou contourner les campagnes et la validation.
 
+Le portail étudiant (`/etudiant/demandes`) affiche les annonces institutionnelles et
+départementales publiées dans son périmètre, les séances confirmées/publiées,
+les notifications internes avec marquage comme lu, ses demandes et ses
+résultats. Le relevé téléchargeable est explicitement non officiel. Les rôles
+ADMIN et chef de département peuvent créer, publier et clôturer les annonces;
+la publication génère une notification pour les étudiants actifs inscrits dans
+le périmètre.
+
+Les demandes étudiantes disposent d’un fil de discussion entre l’étudiant et le
+chef du département destinataire, de demandes de complément, de pièces PDF/JPEG/
+PNG vérifiées par signature de contenu (10 Mio maximum), d’un historique des
+statuts et de notifications internes. Une demande clôturée ne peut plus recevoir
+de messages ni de nouvelles pièces.
+
+Le menu « Imports historiques » est présent dans l’administration comme entrée
+préparatoire uniquement. L’import CSV/XLSX et la gestion des permissions par
+périmètre ne sont pas activés; ils attendent le cadrage des sources et de la
+matrice des droits. La validation prévue relève de l’administrateur ou du chef
+dans son département, selon le périmètre du lot.
+
 Le compte `admin` / `change-me` installé par la migration est réservé au
 développement local. Pour le profil `production`, définir `BOOTSTRAP_ADMIN_PASSWORD`
 (secret aléatoire d’au moins 12 caractères) au premier démarrage : l’application

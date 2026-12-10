@@ -23,6 +23,11 @@ const router = createRouter({
       component: () => import('../views/AdministrationView.vue'),
     },
     {
+      path: '/administration/imports-historiques',
+      name: 'admin-imports',
+      component: () => import('../views/ImportHistoryView.vue'),
+    },
+    {
       path: '/operations',
       name: 'operations',
       component: () => import('../views/OperationsView.vue'),

@@ -97,6 +97,24 @@ describe('DepartmentView', () => {
     expect(wrapper.find('#affectations').exists()).toBe(false)
   })
 
+  it('disconnects the department account and returns to the department login form', async () => {
+    mockDepartmentApi()
+    const wrapper = mountView()
+    await flushPromises()
+    await signIn(wrapper)
+
+    await wrapper.get('.sky-profile-dropdown > .avatar').trigger('click')
+    const logoutLink = wrapper.get('.sky-profile-dropdown a.btn')
+    expect(logoutLink.text()).toContain('Déconnexion')
+    expect(logoutLink.attributes('href')).toBe('/')
+    await logoutLink.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('#side-nav').exists()).toBe(false)
+    expect(wrapper.find('.sky-login-page').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Connectez-vous pour accéder à l’espace départemental.')
+  })
+
   it('loads aggregate dashboard and filters the programme catalogue', async () => {
     mockDepartmentApi()
     const wrapper = mountView()

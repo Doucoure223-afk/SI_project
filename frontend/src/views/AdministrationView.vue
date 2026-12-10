@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import {
   administrationApi,
+  clearApiCredentials,
   setApiCredentials,
   type Column,
   type DepartmentHeadAccountOptions,
@@ -212,6 +213,17 @@ async function publishAnnouncement(announcement: ManagedAnnouncement) {
   }
 }
 
+async function closeAnnouncement(announcement: ManagedAnnouncement) {
+  if (!confirm(`Clôturer l’annonce « ${announcement.titre} » ?`)) return
+  try {
+    await administrationApi.closeAnnouncement(announcement.id)
+    announcementMessage.value = 'Annonce clôturée.'
+    await loadAnnouncements()
+  } catch (reason) {
+    announcementMessage.value = reason instanceof Error ? reason.message : 'Clôture impossible.'
+  }
+}
+
 watch(selected, load)
 
 async function connect() {
@@ -232,6 +244,14 @@ async function connect() {
   }
 }
 
+function disconnect() {
+  clearApiCredentials()
+  authenticated.value = false
+  login.value = ''
+  password.value = ''
+  error.value = ''
+}
+
 onMounted(() => undefined)
 </script>
 
@@ -242,7 +262,17 @@ onMounted(() => undefined)
     user-subtitle="Panneau d’administration"
     v-model:search-model="search"
     search-placeholder="Rechercher dans les données"
+    logout-to="/"
+    @logout="disconnect"
   >
+    <template #navigation="{ closeSidebar }">
+      <li><RouterLink to="/" @click="closeSidebar"><i class="fas fa-tachometer-alt" />Tableau de bord</RouterLink></li>
+      <li><RouterLink to="/operations" @click="closeSidebar"><i class="fas fa-tasks" />Opérations</RouterLink></li>
+      <li><RouterLink to="/etudiant/demandes" @click="closeSidebar"><i class="fas fa-envelope-open-text" />Espace étudiant</RouterLink></li>
+      <li class="active"><RouterLink to="/administration" @click="closeSidebar"><i class="fas fa-user-tie" />Administration</RouterLink></li>
+      <li><RouterLink to="/administration/imports-historiques" @click="closeSidebar"><i class="fas fa-file-import" />Imports historiques</RouterLink></li>
+    </template>
+
     <nav style="--bs-breadcrumb-divider: '>'" aria-label="breadcrumb">
       <ol class="breadcrumb">
         <li class="breadcrumb-item"><RouterLink to="/">Accueil</RouterLink></li>
@@ -299,7 +329,10 @@ onMounted(() => undefined)
               <tbody><tr v-for="announcement in announcements" :key="announcement.id">
                 <td>{{ announcement.titre }}</td><td>{{ announcement.statut }}</td>
                 <td>{{ announcement.date_publication ? new Date(announcement.date_publication).toLocaleString('fr-FR') : '—' }}</td>
-                <td><button v-if="announcement.statut === 'BROUILLON'" class="btn btn-sm btn-outline-primary" type="button" @click="publishAnnouncement(announcement)">Publier</button></td>
+                <td class="d-flex gap-1">
+                  <button v-if="announcement.statut === 'BROUILLON'" class="btn btn-sm btn-outline-primary" type="button" @click="publishAnnouncement(announcement)">Publier</button>
+                  <button v-else-if="announcement.statut === 'PUBLIEE'" class="btn btn-sm btn-outline-secondary" type="button" @click="closeAnnouncement(announcement)">Clôturer</button>
+                </td>
               </tr></tbody>
             </table>
           </div>

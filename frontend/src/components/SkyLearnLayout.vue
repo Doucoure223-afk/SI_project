@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import { clearApiCredentials } from '../services/api'
 import eniLogo from '../assets/eni-abt-logo.png'
 import dottedJpg from '../assets/skylearn/dotted.jpg'
 
@@ -11,11 +12,13 @@ defineProps<{
   searchPlaceholder?: string
   searchModel?: string
   showNavigation?: boolean
+  logoutTo?: string
 }>()
 
 const emit = defineEmits<{
   'update:searchModel': [value: string]
   search: [value: string]
+  logout: []
 }>()
 
 const route = useRoute()
@@ -38,6 +41,12 @@ function toggleSidebar() {
 
 function closeSidebar() {
   sidebarOpen.value = false
+}
+
+function logout() {
+  profileOpen.value = false
+  clearApiCredentials()
+  emit('logout')
 }
 
 function onSearchSubmit(event: Event) {
@@ -159,7 +168,9 @@ onUnmounted(() => document.removeEventListener('click', onDocumentClick))
                 </RouterLink>
                 <hr />
                 <div class="d-flex justify-content-center pb-2">
-                  <span class="btn btn-secondary btn-sm disabled"><i class="fas fa-sign-out-alt" /> Déconnexion</span>
+                  <RouterLink class="btn btn-secondary btn-sm" :to="logoutTo ?? '/'" @click="logout">
+                    <i class="fas fa-sign-out-alt" /> Déconnexion
+                  </RouterLink>
                 </div>
               </div>
             </div>

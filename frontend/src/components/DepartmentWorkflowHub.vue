@@ -20,6 +20,9 @@ import {
   type PlanningReferences,
   type WorkflowReferences,
   type ManagedAnnouncement,
+  type RequestAttachment,
+  type RequestMessage,
+  type RequestStatusHistory,
 } from '../services/api'
 
 type ModuleKey = 'campaigns' | 'validation' | 'deliberations' | 'planning' | 'announcements' | 'requests' | 'reports'
@@ -58,6 +61,14 @@ const planningReferences = ref<PlanningReferences | null>(null)
 const sessions = ref<PlannedSession[]>([])
 const announcements = ref<ManagedAnnouncement[]>([])
 const requests = ref<DepartmentRequest[]>([])
+const selectedRequest = ref<DepartmentRequest | null>(null)
+const requestMessages = ref<RequestMessage[]>([])
+const requestHistory = ref<RequestStatusHistory[]>([])
+const requestAttachments = ref<RequestAttachment[]>([])
+const requestMessage = ref('')
+const requestMessageType = ref<'MESSAGE' | 'DEMANDE_COMPLEMENT'>('MESSAGE')
+const requestFile = ref<File | null>(null)
+const requestFileComment = ref('')
 const report = ref<DepartmentReport | null>(null)
 const semesters = ref<DepartmentSemester[]>([])
 const selectedSemesterId = ref('')
@@ -466,6 +477,14 @@ function publishAnnouncement(announcement: ManagedAnnouncement) {
   )
 }
 
+function closeAnnouncement(announcement: ManagedAnnouncement) {
+  if (!window.confirm(`Clôturer « ${announcement.titre} » ?`)) return
+  void perform(
+    () => departmentAnnouncementApi.close(props.departmentId, announcement.id),
+    'Annonce clôturée et retirée de la liste étudiante.',
+  )
+}
+
 function publishSession(session: PlannedSession, status: 'CONFIRMEE' | 'PUBLIEE') {
   void perform(
     () => departmentWorkflowApi.publishSession(props.departmentId, session.id, status),
@@ -485,6 +504,63 @@ function updateRequest(request: DepartmentRequest) {
     () => departmentWorkflowApi.changeRequestStatus(props.departmentId, request.id, nextStatus, reason),
     'Statut mis à jour et historique enregistré.',
   )
+}
+
+async function openRequestThread(request: DepartmentRequest) {
+  selectedRequest.value = request
+  error.value = ''
+  try {
+    ;[requestMessages.value, requestAttachments.value, requestHistory.value] = await Promise.all([
+      departmentWorkflowApi.requestMessages(props.departmentId, request.id),
+      departmentWorkflowApi.requestAttachments(props.departmentId, request.id),
+      departmentWorkflowApi.requestHistory(props.departmentId, request.id),
+    ])
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Chargement de la conversation impossible.'
+  }
+}
+
+function sendDepartmentMessage() {
+  if (!selectedRequest.value) return
+  void perform(async () => {
+    await departmentWorkflowApi.sendRequestMessage(
+      props.departmentId, selectedRequest.value!.id, requestMessage.value, requestMessageType.value,
+    )
+    requestMessage.value = ''
+    ;[requestMessages.value, requestAttachments.value] = await Promise.all([
+      departmentWorkflowApi.requestMessages(props.departmentId, selectedRequest.value!.id),
+      departmentWorkflowApi.requestAttachments(props.departmentId, selectedRequest.value!.id),
+    ])
+  }, 'Message transmis au demandeur et notification créée.')
+}
+
+function setRequestFile(event: Event) {
+  requestFile.value = (event.target as HTMLInputElement).files?.[0] ?? null
+}
+
+function uploadDepartmentRequestFile() {
+  if (!selectedRequest.value || !requestFile.value) return
+  const request = selectedRequest.value
+  const file = requestFile.value
+  void perform(async () => {
+    await departmentWorkflowApi.uploadRequestAttachment(
+      props.departmentId, request.id, file, requestFileComment.value,
+    )
+    requestFile.value = null
+    requestFileComment.value = ''
+    requestAttachments.value = await departmentWorkflowApi.requestAttachments(props.departmentId, request.id)
+  }, 'Pièce jointe ajoutée et demandeur notifié.')
+}
+
+async function downloadDepartmentRequestFile(attachment: RequestAttachment) {
+  if (!selectedRequest.value) return
+  try {
+    await departmentWorkflowApi.downloadRequestAttachment(
+      props.departmentId, selectedRequest.value.id, attachment.id, attachment.nom_original,
+    )
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Téléchargement impossible.'
+  }
 }
 
 const nextRequestStatuses: Record<string, string[]> = {
@@ -1042,7 +1118,10 @@ watch(selectedSemesterId, loadCurriculum)
                   <tr v-for="announcement in announcements" :key="announcement.id">
                     <td>{{ announcement.titre }}<div class="small text-muted">{{ announcement.contenu }}</div></td>
                     <td>{{ announcement.statut }}</td><td>{{ formatDateTime(announcement.date_creation) }}</td>
-                    <td><button v-if="announcement.statut === 'BROUILLON'" class="btn btn-sm btn-outline-primary" type="button" :disabled="saving" @click="publishAnnouncement(announcement)">Publier</button></td>
+                    <td class="d-flex gap-1">
+                      <button v-if="announcement.statut === 'BROUILLON'" class="btn btn-sm btn-outline-primary" type="button" :disabled="saving" @click="publishAnnouncement(announcement)">Publier</button>
+                      <button v-else-if="announcement.statut === 'PUBLIEE'" class="btn btn-sm btn-outline-secondary" type="button" :disabled="saving" @click="closeAnnouncement(announcement)">Clôturer</button>
+                    </td>
                   </tr>
                   <tr v-if="!announcements.length"><td colspan="4" class="text-center text-muted">Aucune annonce créée.</td></tr>
                 </tbody>
@@ -1055,7 +1134,7 @@ watch(selectedSemesterId, loadCurriculum)
       <template v-else-if="activeModule === 'requests'">
         <div class="table-responsive">
           <table class="sky-table table table-sm">
-            <thead><tr><th>Référence</th><th>Étudiant</th><th>Type / objet</th><th>Créée le</th><th>Statut</th><th>Mettre à jour</th></tr></thead>
+            <thead><tr><th>Référence</th><th>Étudiant</th><th>Type / objet</th><th>Créée le</th><th>Statut</th><th>Mettre à jour</th><th>Échanges</th></tr></thead>
             <tbody>
               <tr v-for="request in requests" :key="request.id">
                 <td>{{ request.reference_unique }}<div class="small text-muted">{{ request.priorite }}</div></td>
@@ -1069,11 +1148,64 @@ watch(selectedSemesterId, loadCurriculum)
                   </select>
                   <button class="btn btn-sm btn-outline-primary" type="button" :disabled="saving || requestStatuses[request.id] === request.statut_courant" @click="updateRequest(request)">Appliquer</button>
                 </td>
+                <td><button class="btn btn-sm btn-outline-primary" type="button" @click="openRequestThread(request)">Ouvrir</button></td>
               </tr>
-              <tr v-if="!requests.length"><td colspan="6" class="text-center text-muted">Aucune demande rattachée à ce département.</td></tr>
+              <tr v-if="!requests.length"><td colspan="7" class="text-center text-muted">Aucune demande rattachée à ce département.</td></tr>
             </tbody>
           </table>
         </div>
+        <section v-if="selectedRequest" class="sky-panel mt-3">
+          <div class="d-flex justify-content-between align-items-center gap-2">
+            <h3 class="h6 mb-0">Échanges — {{ selectedRequest.reference_unique }}</h3>
+            <button class="btn btn-sm btn-outline-secondary" type="button" @click="selectedRequest = null">Fermer</button>
+          </div>
+          <article v-for="item in requestMessages" :key="item.id" class="border-bottom py-2">
+            <strong>{{ item.auteur }}</strong><small class="text-muted ms-2">{{ formatDateTime(item.date_envoi) }} · {{ item.type_echange }}</small>
+            <p class="mb-0" style="white-space: pre-wrap">{{ item.contenu }}</p>
+          </article>
+          <p v-if="!requestMessages.length" class="text-muted mt-2">Aucun échange pour cette demande.</p>
+          <h4 class="small fw-bold mt-3">Historique des statuts</h4>
+          <ol v-if="requestHistory.length" class="small">
+            <li v-for="entry in requestHistory" :key="entry.id">
+              {{ entry.ancien_statut ? `${entry.ancien_statut} → ` : '' }}{{ entry.nouveau_statut }}
+              · {{ formatDateTime(entry.date_changement) }}
+              <span v-if="entry.auteur"> · {{ entry.auteur }}</span>
+              <span v-if="entry.motif"> — {{ entry.motif }}</span>
+            </li>
+          </ol>
+          <form v-if="selectedRequest.statut_courant !== 'CLOTUREE'" class="row g-2 align-items-end mt-2" @submit.prevent="sendDepartmentMessage">
+            <label class="col-md-3">Type
+              <select v-model="requestMessageType" class="form-select form-select-sm">
+                <option value="MESSAGE">Réponse</option>
+                <option value="DEMANDE_COMPLEMENT">Demander un complément</option>
+              </select>
+            </label>
+            <label class="col-md-7">Message
+              <textarea v-model="requestMessage" class="form-control form-control-sm" rows="2" maxlength="4000" required />
+            </label>
+            <div class="col-md-2"><button class="btn btn-primary btn-sm w-100" type="submit" :disabled="saving">Envoyer</button></div>
+          </form>
+          <div class="mt-3">
+            <h4 class="small fw-bold">Pièces jointes</h4>
+            <ul v-if="requestAttachments.length" class="list-unstyled">
+              <li v-for="attachment in requestAttachments" :key="attachment.id" class="d-flex justify-content-between align-items-center gap-2 py-1">
+                <span>{{ attachment.nom_original }} <small class="text-muted">{{ attachment.commentaire }}</small></span>
+                <button class="btn btn-sm btn-outline-secondary" type="button" @click="downloadDepartmentRequestFile(attachment)">Télécharger</button>
+              </li>
+            </ul>
+            <p v-else class="small text-muted">Aucune pièce jointe.</p>
+            <form v-if="selectedRequest.statut_courant !== 'CLOTUREE'" class="row g-2 align-items-end" @submit.prevent="uploadDepartmentRequestFile">
+              <label class="col-md-5">Ajouter une pièce
+                <input class="form-control form-control-sm" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" required @change="setRequestFile" />
+              </label>
+              <label class="col-md-5">Commentaire
+                <input v-model="requestFileComment" class="form-control form-control-sm" maxlength="500" />
+              </label>
+              <div class="col-md-2"><button class="btn btn-outline-primary btn-sm w-100" type="submit" :disabled="saving || !requestFile">Ajouter</button></div>
+              <small class="text-muted">PDF, JPEG ou PNG valides, 10 Mio maximum.</small>
+            </form>
+          </div>
+        </section>
       </template>
 
       <template v-else-if="activeModule === 'reports'">

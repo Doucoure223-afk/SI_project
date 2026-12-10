@@ -5,6 +5,7 @@ import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import DepartmentWorkflowHub from '../components/DepartmentWorkflowHub.vue'
 import DepartmentEnrollmentHub from '../components/DepartmentEnrollmentHub.vue'
 import {
+  clearApiCredentials,
   departmentApi,
   setApiCredentials,
   type Department,
@@ -123,6 +124,20 @@ async function changeDepartment() {
   if (wasAuthenticated) await connect()
 }
 
+function disconnect() {
+  clearApiCredentials()
+  authenticated.value = false
+  login.value = ''
+  password.value = ''
+  overview.value = null
+  programmes.value = []
+  references.value = null
+  assignments.value = []
+  activeWorkflowModule.value = null
+  activeSidebarItem.value = 'dashboard'
+  error.value = ''
+}
+
 async function refreshWorkspace() {
   if (!authenticated.value) return
   loadingWorkspace.value = true
@@ -216,6 +231,8 @@ onMounted(loadDepartments)
     :user-label="authenticated ? login : 'EN'"
     :user-subtitle="authenticated ? departmentLabel : 'Connexion requise'"
     search-placeholder="Rechercher un programme"
+    logout-to="/"
+    @logout="disconnect"
   >
     <template #navigation="{ closeSidebar }">
       <li :class="{ active: activeSidebarItem === 'dashboard' }">

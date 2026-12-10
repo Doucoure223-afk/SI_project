@@ -391,14 +391,26 @@ class EniabtSiApiApplicationTests {
 	void studentPortalShowsPublishedAnnouncementsConfirmedSessionsAndOwnNotifications() throws Exception {
 		String studentLogin = "announcement.student";
 		String password = "Announcement-test-2026!";
+		UUID studentId = UUID.randomUUID();
+		String studentToken = studentId.toString().substring(0, 8);
+		jdbc.update("""
+			insert into etudiant (id, matricule, nom, prenoms, email, statut)
+			values (?, ?, 'Test', 'Annonce', ?, 'ACTIF')
+			""", studentId, "ENI-TEST-" + studentToken, "annonce-" + studentToken + "@example.test");
+		jdbc.update("""
+			insert into inscription_pedagogique
+			  (id, etudiant_id, promotion_id, programme_id, date_inscription, statut, numero_inscription)
+			values (?, ?, '00000000-0000-0000-0000-000000000041',
+			        '00000000-0000-0000-0000-000000000050', current_date, 'VALIDEE', ?)
+			""", UUID.randomUUID(), studentId, "INS-TEST-" + studentToken);
 		mockMvc.perform(post("/api/admin/student-accounts")
 				.with(httpBasic("admin", "change-me"))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
-					{"studentId":"00000000-0000-0000-0000-000000000070",
+					{"studentId":"%s",
 					 "login":"announcement.student","email":"announcement.student@example.test",
 					 "initialPassword":"Announcement-test-2026!"}
-					"""))
+					""".formatted(studentId)))
 				.andExpect(status().isCreated());
 
 		String createAnnouncement = """
@@ -432,6 +444,13 @@ class EniabtSiApiApplicationTests {
 				.with(httpBasic(studentLogin, password)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("LUE"));
+		mockMvc.perform(put("/api/admin/annonces/" + announcementId + "/cloture")
+				.with(httpBasic("admin", "change-me")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("CLOTUREE"));
+		mockMvc.perform(get(studentBase + "/annonces").with(httpBasic(studentLogin, password)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$").isEmpty());
 
 		UUID sessionId = jdbc.queryForObject("""
 			select id from seance_cours
@@ -446,6 +465,96 @@ class EniabtSiApiApplicationTests {
 		mockMvc.perform(get(studentBase + "/emploi-du-temps").with(httpBasic(studentLogin, password)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$").isEmpty());
+	}
+
+	@Test
+	@Transactional
+	void studentAndDepartmentCanExchangeRequestMessagesAndSafeAttachments() throws Exception {
+		String studentLogin = "request.thread.student";
+		String password = "Request-thread-2026!";
+		UUID studentId = UUID.randomUUID();
+		String studentToken = studentId.toString().substring(0, 8);
+		jdbc.update("""
+			insert into etudiant (id, matricule, nom, prenoms, email, statut)
+			values (?, ?, 'Test', 'Demande', ?, 'ACTIF')
+			""", studentId, "ENI-THREAD-" + studentToken, "thread-" + studentToken + "@example.test");
+		jdbc.update("""
+			insert into inscription_pedagogique
+			  (id, etudiant_id, promotion_id, programme_id, date_inscription, statut, numero_inscription)
+			values (?, ?, '00000000-0000-0000-0000-000000000041',
+			        '00000000-0000-0000-0000-000000000050', current_date, 'VALIDEE', ?)
+			""", UUID.randomUUID(), studentId, "INS-THREAD-" + studentToken);
+		mockMvc.perform(post("/api/admin/student-accounts")
+				.with(httpBasic("admin", "change-me"))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"studentId":"%s",
+					 "login":"request.thread.student","email":"request.thread@example.test",
+					 "initialPassword":"Request-thread-2026!"}
+					""".formatted(studentId)))
+				.andExpect(status().isCreated());
+
+		UUID requestTypeId = jdbc.queryForObject(
+				"select id from type_demande where code = 'ATTESTATION_SCOLARITE'", UUID.class);
+		String requestJson = mockMvc.perform(post("/api/etudiants/me/demandes")
+				.with(httpBasic(studentLogin, password))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"typeId":"%s","subject":"Attestation pour échange",
+					 "description":"Demande de justificatif.","departmentId":"00000000-0000-0000-0000-000000000010",
+					 "academicYearId":"00000000-0000-0000-0000-000000000020"}
+					""".formatted(requestTypeId)))
+				.andExpect(status().isCreated())
+				.andReturn().getResponse().getContentAsString();
+		String requestId = objectMapper.readTree(requestJson).get("id").asText();
+		String studentBase = "/api/etudiants/me/demandes/" + requestId;
+		String departmentBase = "/api/departements/00000000-0000-0000-0000-000000000010/demandes/" + requestId;
+		mockMvc.perform(get(studentBase + "/historique").with(httpBasic(studentLogin, password)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].nouveau_statut").value("SOUMISE"));
+
+		mockMvc.perform(post(studentBase + "/messages")
+				.with(httpBasic(studentLogin, password))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"content\":\"Je joins le justificatif demandé.\"}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("ENVOYE"));
+		mockMvc.perform(post(departmentBase + "/messages")
+				.with(httpBasic("admin", "change-me"))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"content\":\"Merci de fournir une copie lisible.\",\"type\":\"DEMANDE_COMPLEMENT\"}"))
+				.andExpect(status().isOk());
+		mockMvc.perform(get(studentBase + "/messages").with(httpBasic(studentLogin, password)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(2))
+				.andExpect(jsonPath("$[1].type_echange").value("DEMANDE_COMPLEMENT"));
+
+		MockMultipartFile file = new MockMultipartFile(
+				"file", "justificatif.pdf", "application/pdf", "%PDF-1.4 contenu de test".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+		String attachmentJson = mockMvc.perform(multipart(studentBase + "/pieces")
+				.file(file)
+				.param("comment", "Document justificatif")
+				.with(httpBasic(studentLogin, password)))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.status").value("AJOUTEE"))
+				.andReturn().getResponse().getContentAsString();
+		String attachmentId = objectMapper.readTree(attachmentJson).get("id").asText();
+		mockMvc.perform(get(studentBase + "/pieces").with(httpBasic(studentLogin, password)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].nom_original").value("justificatif.pdf"));
+		mockMvc.perform(multipart(studentBase + "/pieces")
+				.file(new MockMultipartFile("file", "fake.pdf", "application/pdf", "not a PDF".getBytes()))
+				.with(httpBasic(studentLogin, password)))
+				.andExpect(status().isBadRequest());
+		mockMvc.perform(get(departmentBase + "/pieces/" + attachmentId)
+				.with(httpBasic("admin", "change-me")))
+				.andExpect(status().isOk())
+				.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+						.bytes("%PDF-1.4 contenu de test".getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+		mockMvc.perform(get("/api/etudiants/me/notifications")
+				.with(httpBasic(studentLogin, password)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].demande_id").value(requestId));
 	}
 
 	@Test

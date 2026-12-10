@@ -176,6 +176,22 @@ function formatDateTime(value: string) {
   return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
 }
 
+function disconnect() {
+  clearApiCredentials()
+  authenticated.value = false
+  password.value = ''
+  profile.value = null
+  courses.value = []
+  evaluations.value = []
+  schedule.value = []
+  submissions.value = []
+  selectedEvaluationId.value = ''
+  gradeRows.value = []
+  for (const key of Object.keys(gradeDrafts)) delete gradeDrafts[key]
+  error.value = ''
+  notice.value = ''
+}
+
 </script>
 
 <template>
@@ -185,6 +201,8 @@ function formatDateTime(value: string) {
     :user-subtitle="profile ? `${profile.prenoms} ${profile.nom}` : 'Connexion requise'"
     search-placeholder="Rechercher dans mon espace"
     :show-navigation="authenticated"
+    logout-to="/enseignant"
+    @logout="disconnect"
   >
     <template #navigation="{ closeSidebar }">
       <li :class="{ active: view === 'cours' }">

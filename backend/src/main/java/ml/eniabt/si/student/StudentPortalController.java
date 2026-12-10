@@ -75,9 +75,11 @@ public class StudentPortalController {
           and (a.departement_id is null or exists (
             select 1 from inscription_pedagogique ip
             join programme_pedagogique p on p.id = ip.programme_id
+            join promotion pr on pr.id = ip.promotion_id
             join filiere f on f.id = p.filiere_id
             where ip.etudiant_id = ? and ip.statut = 'VALIDEE'
               and p.statut = 'ACTIF'
+              and pr.statut = 'ACTIVE'
               and f.departement_id = a.departement_id
           ))
         order by a.date_publication desc

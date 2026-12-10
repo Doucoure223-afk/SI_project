@@ -8,6 +8,9 @@ import {
   studentPortalApi,
   type PublishedStudentResult,
   type PortalNotification,
+  type RequestAttachment,
+  type RequestMessage,
+  type RequestStatusHistory,
   type StudentAnnouncement,
   type StudentTimetableSession,
   type StudentGradeAppeal,
@@ -23,6 +26,14 @@ const refreshingResults = ref(false)
 const error = ref('')
 const message = ref('')
 const requests = ref<StudentRequest[]>([])
+const selectedRequest = ref<StudentRequest | null>(null)
+const requestMessages = ref<RequestMessage[]>([])
+const requestHistory = ref<RequestStatusHistory[]>([])
+const requestAttachments = ref<RequestAttachment[]>([])
+const requestMessage = ref('')
+const requestFile = ref<File | null>(null)
+const requestFileComment = ref('')
+const requestCommunicationLoading = ref(false)
 const results = ref<PublishedStudentResult[]>([])
 const gradeAppeals = ref<StudentGradeAppeal[]>([])
 const announcements = ref<StudentAnnouncement[]>([])
@@ -166,11 +177,74 @@ async function submitRequest() {
   }
 }
 
+async function openRequestThread(request: StudentRequest) {
+  selectedRequest.value = request
+  requestCommunicationLoading.value = true
+  error.value = ''
+  try {
+    ;[requestMessages.value, requestAttachments.value, requestHistory.value] = await Promise.all([
+      studentPortalApi.requestMessages(request.id),
+      studentPortalApi.requestAttachments(request.id),
+      studentPortalApi.requestHistory(request.id),
+    ])
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Chargement de la conversation impossible.'
+  } finally {
+    requestCommunicationLoading.value = false
+  }
+}
+
+async function sendRequestMessage() {
+  if (!selectedRequest.value) return
+  try {
+    await studentPortalApi.sendRequestMessage(selectedRequest.value.id, requestMessage.value)
+    requestMessage.value = ''
+    requestMessages.value = await studentPortalApi.requestMessages(selectedRequest.value.id)
+    notifications.value = await studentPortalApi.notifications()
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Envoi du message impossible.'
+  }
+}
+
+async function uploadRequestFile() {
+  if (!selectedRequest.value || !requestFile.value) return
+  try {
+    await studentPortalApi.uploadRequestAttachment(
+      selectedRequest.value.id, requestFile.value, requestFileComment.value,
+    )
+    requestFile.value = null
+    requestFileComment.value = ''
+    requestAttachments.value = await studentPortalApi.requestAttachments(selectedRequest.value.id)
+    notifications.value = await studentPortalApi.notifications()
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Ajout de la pièce jointe impossible.'
+  }
+}
+
+function setRequestFile(event: Event) {
+  requestFile.value = (event.target as HTMLInputElement).files?.[0] ?? null
+}
+
+async function downloadRequestFile(attachment: RequestAttachment) {
+  if (!selectedRequest.value) return
+  try {
+    await studentPortalApi.downloadRequestAttachment(
+      selectedRequest.value.id, attachment.id, attachment.nom_original,
+    )
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Téléchargement impossible.'
+  }
+}
+
 function disconnect() {
   clearApiCredentials()
   connected.value = false
   password.value = ''
   requests.value = []
+  selectedRequest.value = null
+  requestMessages.value = []
+  requestHistory.value = []
+  requestAttachments.value = []
   results.value = []
   gradeAppeals.value = []
   announcements.value = []
@@ -198,6 +272,8 @@ function statusLabel(status: string) {
 <template>
   <SkyLearnLayout
     :show-navigation="connected"
+    logout-to="/etudiant/demandes"
+    @logout="disconnect"
     role-label="Espace étudiant"
     :user-label="connected ? login : 'EN'"
     :user-subtitle="connected ? 'Mes demandes' : 'Connexion requise'"
@@ -292,6 +368,7 @@ function statusLabel(status: string) {
                   <th>Département</th>
                   <th>Date</th>
                   <th>Statut</th>
+                  <th>Conversation</th>
                 </tr>
               </thead>
               <tbody>
@@ -301,11 +378,62 @@ function statusLabel(status: string) {
                   <td>{{ request.department ?? '—' }}</td>
                   <td>{{ new Date(request.createdAt).toLocaleDateString('fr-FR') }}</td>
                   <td>{{ statusLabel(request.status) }}</td>
+                  <td><button class="btn btn-sm btn-outline-primary" type="button" @click="openRequestThread(request)">Ouvrir</button></td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p v-else class="text-muted mb-0">Aucune demande déposée pour le moment.</p>
+        </section>
+      </div>
+      <div v-if="selectedRequest" class="col-12">
+        <section class="sky-panel">
+          <div class="d-flex justify-content-between align-items-center gap-2">
+            <h2 class="h5 mb-0">Échanges — {{ selectedRequest.reference }}</h2>
+            <button class="btn btn-sm btn-outline-secondary" type="button" @click="selectedRequest = null">Fermer</button>
+          </div>
+          <p v-if="requestCommunicationLoading" class="small text-muted mt-2">Chargement de la conversation…</p>
+          <div v-else>
+            <h3 class="h6 mt-3">Historique des statuts</h3>
+            <ol v-if="requestHistory.length" class="small">
+              <li v-for="entry in requestHistory" :key="entry.id">
+                {{ entry.ancien_statut ? `${statusLabel(entry.ancien_statut)} → ` : '' }}{{ statusLabel(entry.nouveau_statut) }}
+                · {{ new Date(entry.date_changement).toLocaleString('fr-FR') }}
+                <span v-if="entry.auteur"> · {{ entry.auteur }}</span>
+                <span v-if="entry.motif"> — {{ entry.motif }}</span>
+              </li>
+            </ol>
+            <article v-for="item in requestMessages" :key="item.id" class="border-bottom py-2">
+              <strong>{{ item.auteur }}</strong><small class="text-muted ms-2">{{ new Date(item.date_envoi).toLocaleString('fr-FR') }} · {{ item.type_echange }}</small>
+              <p class="mb-0" style="white-space: pre-wrap">{{ item.contenu }}</p>
+            </article>
+            <p v-if="!requestMessages.length" class="text-muted mt-2">Aucun échange pour cette demande.</p>
+            <form v-if="selectedRequest.status !== 'CLOTUREE'" class="mt-3" @submit.prevent="sendRequestMessage">
+              <label class="form-label" for="student-request-message">Votre message</label>
+              <textarea id="student-request-message" v-model="requestMessage" class="form-control mb-2" rows="3" maxlength="4000" required />
+              <button class="btn btn-primary btn-sm" type="submit">Envoyer</button>
+            </form>
+            <div class="mt-3">
+              <h3 class="h6">Pièces jointes</h3>
+              <ul v-if="requestAttachments.length" class="list-unstyled">
+                <li v-for="attachment in requestAttachments" :key="attachment.id" class="d-flex justify-content-between align-items-center gap-2 py-1">
+                  <span>{{ attachment.nom_original }} <small class="text-muted">{{ attachment.commentaire }}</small></span>
+                  <button class="btn btn-sm btn-outline-secondary" type="button" @click="downloadRequestFile(attachment)">Télécharger</button>
+                </li>
+              </ul>
+              <p v-else class="small text-muted">Aucune pièce jointe.</p>
+              <form v-if="selectedRequest.status !== 'CLOTUREE'" class="row g-2 align-items-end" @submit.prevent="uploadRequestFile">
+                <label class="col-md-5">Ajouter un justificatif
+                  <input class="form-control form-control-sm" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" required @change="setRequestFile" />
+                </label>
+                <label class="col-md-5">Commentaire (facultatif)
+                  <input v-model="requestFileComment" class="form-control form-control-sm" maxlength="500" />
+                </label>
+                <div class="col-md-2"><button class="btn btn-outline-primary btn-sm w-100" type="submit" :disabled="!requestFile">Ajouter</button></div>
+                <small class="text-muted">PDF, JPEG ou PNG valides, 10 Mio maximum.</small>
+              </form>
+            </div>
+          </div>
         </section>
       </div>
       <div class="col-12">
