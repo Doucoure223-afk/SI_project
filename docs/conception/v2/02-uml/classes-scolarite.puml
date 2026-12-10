@@ -1,0 +1,118 @@
+@startuml
+hide empty members
+skinparam classAttributeIconSize 0
+
+class AcademicYear <<entity>> {
+  +id: UUID
+  +code: String
+  +startsOn: LocalDate
+  +endsOn: LocalDate
+  +isOpenOn(date: LocalDate): boolean
+}
+class AcademicPeriod <<entity>> {
+  +id: UUID
+  +code: String
+  +type: PeriodType
+}
+class TrainingProgram <<entity>> {
+  +id: UUID
+  +code: String
+  +name: String
+}
+class ProgramVersion <<entity>> {
+  +id: UUID
+  +versionCode: String
+  +effectiveFrom: LocalDate
+  +effectiveUntil: LocalDate [0..1]
+  +isApplicableOn(date: LocalDate): boolean
+}
+class ProgramPeriod <<entity>> {
+  +id: UUID
+  +code: String
+  +order: int
+}
+class AcademicClass <<entity>> {
+  +id: UUID
+  +code: String
+  +status: ClassStatus
+}
+class TeachingGroup <<entity>> {
+  +id: UUID
+  +code: String
+}
+class StudentProfile <<entity>> {
+  +id: UUID
+  +matricule: String
+  +status: StudentStatus
+}
+class AcademicEnrollment <<entity>> {
+  +id: UUID
+  +enrolledAt: Instant
+  +status: EnrollmentStatus
+  +withdraw(at: Instant, reason: String): void
+}
+class ClassPlacement <<entity>> {
+  +id: UUID
+  +validFrom: LocalDate
+  +validUntil: LocalDate [0..1]
+  +reason: String [0..1]
+  +close(at: LocalDate, reason: String): void
+}
+class GroupPlacement <<entity>> {
+  +validFrom: LocalDate
+  +validUntil: LocalDate [0..1]
+}
+class CourseEnrollment <<entity>> {
+  +id: UUID
+  +status: CourseEnrollmentStatus
+  +validateEligibility(on: LocalDate): void
+}
+class EnrollmentService <<service>> {
+  +register(studentId: UUID, yearId: UUID, classId: UUID): EnrollmentReceipt
+  +transferClass(enrollmentId: UUID, newClassId: UUID, effectiveOn: LocalDate): void
+}
+class EnrollmentReceipt <<DTO>> {
+  +enrollmentId: UUID
+  +status: String
+}
+class CourseOffering <<entity>> {
+  +id: UUID
+  +code: String
+  +status: String
+}
+enum EnrollmentStatus {
+  DRAFT
+  SUBMITTED
+  ACTIVE
+  SUSPENDED
+  CANCELLED
+}
+enum PeriodType {
+  SEMESTER
+  TRIMESTER
+  YEAR
+  OTHER
+}
+
+TrainingProgram "1" *-- "1..*" ProgramVersion
+ProgramVersion "1" *-- "1..*" ProgramPeriod
+ProgramVersion "1" -- "0..*" AcademicClass
+AcademicYear "1" -- "0..*" AcademicPeriod
+AcademicYear "1" -- "0..*" AcademicClass
+AcademicClass "1" *-- "0..*" TeachingGroup
+StudentProfile "1" *-- "0..*" AcademicEnrollment
+AcademicYear "1" -- "0..*" AcademicEnrollment
+AcademicEnrollment "1" *-- "1..*" ClassPlacement
+ClassPlacement "*" --> "1" AcademicClass
+ClassPlacement "1" *-- "0..*" GroupPlacement
+GroupPlacement "*" --> "1" TeachingGroup
+AcademicEnrollment "1" *-- "0..*" CourseEnrollment
+CourseEnrollment "*" --> "1" CourseOffering
+CourseEnrollment ..> EnrollmentService
+EnrollmentService ..> EnrollmentReceipt
+note right of ClassPlacement
+  L'affectation de classe est datée et historisée.
+  Les intervalles d'une inscription ne se chevauchent pas.
+  Règles d'éligibilité précises: à valider.
+end note
+@enduml

@@ -1,0 +1,33 @@
+erDiagram
+  ROOM {
+    identifiant id
+    texte code
+    texte nom
+    entier capacite
+    texte statut
+  }
+  CLASS_SESSION {
+    identifiant id
+    texte type_seance
+    texte statut
+    date_heure debut
+    date_heure fin
+    texte fuseau
+  }
+  SESSION_TEACHER {
+    identifiant id
+    texte fonction
+  }
+  TEACHER_AVAILABILITY {
+    identifiant id
+    date_heure debut
+    date_heure fin
+    texte statut
+    texte recurrence
+  }
+  ROOM ||--o{ CLASS_SESSION : accueille
+  COURSE_OFFERING ||--o{ CLASS_SESSION : planifie
+  CLASS_SESSION ||--o{ SESSION_TEACHER : encadre
+  TEACHER_PROFILE ||--o{ SESSION_TEACHER : intervient
+  TEACHER_PROFILE ||--o{ TEACHER_AVAILABILITY : déclare
+  ACADEMIC_CLASS ||--o{ COURSE_OFFERING : suit

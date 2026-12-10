@@ -3,7 +3,7 @@
 ## 1. Décision de cadrage
 
 Le livrable de référence est le [cahier des charges fonctionnel et technique,
-version 1.3 (PDF)](./Cahier_des_charges_SI_ENI_ABT_2026-2027.pdf), accompagné de sa
+version 1.4 (PDF)](./Cahier_des_charges_SI_ENI_ABT_2026-2027.pdf), accompagné de sa
 [version Word modifiable](./Cahier_des_charges_SI_ENI_ABT_2026-2027.docx).
 Cette note en résume les décisions; elle ne remplace pas ces documents.
 
@@ -243,17 +243,39 @@ publiée ni contourner les workflows de validation et de jury.
 - **Observabilité :** journaux techniques séparés des journaux métier,
   alertes d'erreur et suivi des opérations critiques.
 
-## 7. Architecture cible indicative
+## 7. Architecture cible recommandée
 
-- interface web responsive ;
-- API métier Django REST Framework ou équivalent ;
-- PostgreSQL pour les données transactionnelles ;
-- stockage séparé pour les documents ;
-- service de notifications ;
-- conteneurisation Docker ;
-- CI/CD avec contrôles de tests et de sécurité ;
-- infrastructure hybride : services institutionnels maîtrisés par l'ENI-ABT,
-  sauvegardes et services complémentaires externalisés selon autorisation.
+- **Backend :** Java + Spring Boot, sous forme de monolithe modulaire et d'API
+  REST versionnée. Spring Security gère l'authentification et l'autorisation;
+  OIDC/SSO et MFA seront intégrés si l'ENI-ABT dispose d'un fournisseur adapté.
+- **Frontend :** Vue 3 + TypeScript pour des interfaces web responsives,
+  bilingues et accessibles.
+- **Base de données :** PostgreSQL comme source transactionnelle de vérité
+  pour les inscriptions, notes, résultats, archives et paiements.
+- **Documents :** stockage privé séparé pour les pièces et archives, avec
+  métadonnées et droits conservés dans PostgreSQL.
+- **Exploitation :** conteneurs, tests et CI/CD, supervision, sauvegardes et
+  restauration vérifiée; infrastructure hybride selon autorisation.
+- **Performance :** mesurer d'abord les parcours et requêtes réels; index,
+  cache Redis ou réplication ne sont ajoutés que si les tests démontrent leur
+  nécessité. Redis ne remplace jamais PostgreSQL pour les actes officiels.
+
+Le choix privilégié est **Spring Boot pour le noyau métier et Vue 3 pour le
+portail**. Node.js/Express avec Vue est une alternative valable si l'équipe
+veut un backend entièrement JavaScript; Node est efficace pour de nombreux
+échanges d'I/O mais impose d'éviter le blocage de son event loop et de
+composer soigneusement sécurité et validation. Spring Boot fournit des
+fonctions de production et un cadre de sécurité éprouvé, pertinents pour un
+noyau à règles métier, permissions, notes et paiements. Ce choix n'affirme pas
+que Java est toujours plus rapide : la performance dépend des traitements,
+de la base, de l'infrastructure et des mesures sous charge.
+
+PostgreSQL est retenu plutôt qu'un SGBD prétendument « le plus rapide » :
+aucun moteur n'est universellement le plus rapide pour toutes les charges. Le
+projet a besoin de transactions cohérentes, contraintes relationnelles,
+indexation, requêtes complexes et mécanismes de sauvegarde/réplication. Les
+versions supportées, le schéma et les requêtes seront profilés et testés
+avant production.
 
 Les recherches documentaires sur Frappe Education, Ellucian Student et Open
 edX ont servi à comparer les admissions, l'inscription aux programmes, les
@@ -275,6 +297,10 @@ conception, non une source de données.
 - [Frappe Education](https://docs.frappe.io/education/student-portal) documente un portail étudiant avec emploi du temps, résultats, frais/paiements, présences et profil; sa documentation décrit aussi [la candidature](https://docs.frappe.io/education/student-applicant) et [l'inscription à un programme](https://docs.frappe.io/education/program-enrollment).
 - [Ellucian Student](https://www.ellucian.com/products/student) décrit un SIS commercial couvrant le cycle étudiant, les admissions, les programmes, les portails et des fonctions IA annoncées par l'éditeur. Ces affirmations ne constituent pas une évaluation indépendante.
 - [Open edX](https://docs.openedx.org/en/latest/educators/quickstarts/build_a_course.html) documente les cours, les rôles pédagogiques, les carnets de notes et un assistant IA ancré dans une leçon. C'est une plateforme d'apprentissage, pas un registre officiel de scolarité ni d'archives étudiantes.
+- [Spring Boot](https://spring.io/projects/spring-boot) documente la configuration, les métriques et les contrôles de santé; [Spring Security](https://docs.spring.io/spring-security/reference/index.html) couvre authentification, autorisation et protections web.
+- [Vue 3](https://vuejs.org/guide/introduction.html) fournit le cadre d'interface; [son guide TypeScript](https://vuejs.org/guide/typescript/overview.html) explique le typage et la vérification des composants.
+- [PostgreSQL](https://www.postgresql.org/about/) documente les transactions, contraintes, index et réplication; les [mécanismes de haute disponibilité](https://www.postgresql.org/docs/current/high-availability.html) sont à dimensionner selon le service attendu.
+- [Node.js](https://nodejs.org/en/learn/asynchronous-work/dont-block-the-event-loop) décrit son modèle event loop/worker pool et les précautions nécessaires pour conserver le débit.
 
 Ces sources ne garantissent pas une correspondance intégrale aux besoins réels
 de l'école. La cible de 100 % porte sur la traçabilité et la recette de toutes

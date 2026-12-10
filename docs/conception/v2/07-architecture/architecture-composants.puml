@@ -1,0 +1,74 @@
+@startuml
+left to right direction
+skinparam componentStyle rectangle
+
+actor "Navigateur web" as Browser
+actor "Client mobile futur" as Mobile
+component "Vue 3 / TypeScript\nPrésentation" as Web
+component "API REST\nSpring MVC" as API
+component "Spring Security\nAuthentification + autorisation" as Security
+
+package "Monolithe modulaire — application Spring Boot" {
+  component "Identité et accès" as IAM
+  component "Organisation et référentiels" as REF
+  component "Étudiants et inscriptions" as STUDENT
+  component "Enseignants et affectations" as TEACHER
+  component "Imports historiques" as IMPORT
+  component "Pédagogie et évaluations" as COURSE
+  component "Notes et campagnes" as GRADE
+  component "Délibérations et résultats" as RESULT
+  component "Emplois du temps" as SCHEDULE
+  component "Demandes / réclamations" as REQUEST
+  component "Documents officiels" as DOC
+  component "Notifications / outbox" as NOTIFY
+  component "Rapports en lecture" as REPORT
+  component "Audit" as AUDIT
+  component "Services applicatifs\ntransactions / orchestration" as APP
+  component "Repositories / adaptateurs\npropres à chaque module" as REPO
+}
+database "PostgreSQL" as DB
+component "Stockage documentaire\nprotégé" as FILES
+cloud "Courriel/SMS\noptionnel" as MESSAGING
+
+Browser --> Web
+Mobile ..> API : HTTPS / API partagée
+Web --> API : HTTPS / JSON
+API --> Security
+Security --> IAM
+API --> APP
+APP --> REF
+APP --> STUDENT
+APP --> TEACHER
+APP --> IMPORT
+APP --> COURSE
+APP --> GRADE
+APP --> RESULT
+APP --> SCHEDULE
+APP --> REQUEST
+APP --> DOC
+APP --> REPORT
+IAM ..> AUDIT : événement interne
+STUDENT ..> AUDIT : événement interne
+GRADE ..> AUDIT : événement interne
+RESULT ..> AUDIT : événement interne
+DOC ..> AUDIT : événement interne
+REQUEST ..> AUDIT : événement interne
+RESULT ..> NOTIFY : événement/outbox
+DOC ..> NOTIFY : événement/outbox
+NOTIFY --> MESSAGING
+APP --> REPO
+REF --> REPO
+STUDENT --> REPO
+GRADE --> REPO
+RESULT --> REPO
+REQUEST --> REPO
+DOC --> REPO
+AUDIT --> REPO
+REPO --> DB
+REPO --> FILES
+
+note bottom of APP
+  Appels synchrones internes autorisés via contrats de module.
+  Aucun accès direct d'un module au repository d'un autre module.
+end note
+@enduml

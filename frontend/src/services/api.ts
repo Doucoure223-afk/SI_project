@@ -1,0 +1,842 @@
+export type AgendaItem = {
+  id: string
+  date: string
+  start_time: string
+  end_time: string
+  title: string
+  promotion: string
+  room: string
+  teacher: string
+  type: string
+  statut: string
+}
+
+export type TeacherProfile = {
+  id: string
+  code: string
+  nom: string
+  prenoms: string
+  email: string
+  login: string
+  departments: number
+}
+export type TeacherCourse = {
+  assignment_id: string
+  course_unit_id: string
+  duty: string
+  course_code: string
+  course_label: string
+  program_code: string
+  class_code: string
+  class_label: string
+  department_id: string
+  department_label: string
+  enrolled_students: number
+}
+export type TeacherEvaluation = {
+  id: string
+  libelle: string
+  date_evaluation: string
+  bareme: number
+  session: string
+  statut: string
+  type_code: string
+  type_label: string
+  categorie: string
+  course_code: string
+  course_label: string
+  program_code: string
+  class_code: string
+  class_label: string
+  department_id: string
+  department_label: string
+  graded_students: number
+  enrolled_students: number
+  open_campaigns: number
+}
+export type TeacherGradeRow = {
+  inscription_ec_id: string
+  student_id: string
+  matricule: string
+  nom: string
+  prenoms: string
+  note_id: string | null
+  score: number | null
+  grade_status: string | null
+  absence_status: string
+  absence_reason: string | null
+}
+export type TeacherScheduleItem = {
+  id: string
+  date_seance: string
+  type_seance: string
+  statut: string
+  heure_debut: string
+  heure_fin: string
+  course_code: string
+  course: string
+  promotion: string
+  promotion_label: string
+  room_code: string
+  room: string
+  timetable_reference: string
+  timetable_version: string
+}
+
+export const teacherPortalApi = {
+  profile: () => request<TeacherProfile>('/enseignants/me/profil'),
+  courses: () => request<TeacherCourse[]>('/enseignants/me/cours'),
+  schedule: () => request<TeacherScheduleItem[]>('/enseignants/me/emploi-du-temps'),
+  evaluations: () => request<TeacherEvaluation[]>('/enseignants/me/evaluations'),
+  grades: (evaluationId: string) =>
+    request<TeacherGradeRow[]>(`/enseignants/me/evaluations/${evaluationId}/notes`),
+  saveGrades: (evaluationId: string, grades: {
+    inscriptionEcId: string
+    score: number | null
+    absenceStatus: 'AUCUNE' | 'JUSTIFIEE' | 'NON_JUSTIFIEE'
+    reason: string
+    replacementForEvaluationId?: string | null
+  }[]) =>
+    request<{ saved: number; status: string }>(`/enseignants/me/evaluations/${evaluationId}/notes`, {
+      method: 'PUT',
+      body: JSON.stringify({ grades }),
+    }),
+  submitGrades: (evaluationId: string) =>
+    request<{ id: string; status: string; lines: number }>(
+      `/enseignants/me/evaluations/${evaluationId}/soumissions`,
+      { method: 'POST' },
+    ),
+  submissions: () => request<Record<string, unknown>[]>('/enseignants/me/soumissions'),
+}
+
+export type Dashboard = {
+  academicYear: string
+  students: number
+  teachers: number
+  programmes: number
+  plannedCourses: number
+  agenda: AgendaItem[]
+}
+
+const apiUrl = import.meta.env.VITE_API_URL ?? 'http://localhost:8080/api'
+let authorization = ''
+
+export function setApiCredentials(login: string, password: string) {
+  authorization = `Basic ${btoa(`${login}:${password}`)}`
+}
+
+export function clearApiCredentials() {
+  authorization = ''
+}
+
+export async function getDashboard(): Promise<Dashboard> {
+  const response = await fetch(`${apiUrl}/dashboard`)
+  if (!response.ok) throw new Error('Le tableau de bord est indisponible.')
+  return response.json() as Promise<Dashboard>
+}
+
+export type Department = { id: string; code: string; libelle: string; actif: boolean }
+export type DepartmentOverview = {
+  department: { id: string; code: string; label: string }
+  roleLabel: string
+  activePrograms: number
+  validatedEnrollments: number
+  activeTeachers: number
+  courseUnits: number
+}
+export type DepartmentProgram = {
+  id: string
+  code: string
+  version: string
+  status: string
+  filiere_id: string
+  classe_id: string
+  effective_from: string
+  effective_until: string | null
+  filiere: string
+  classe: string
+  course_units: number
+}
+export type DepartmentReferences = {
+  filieres: { id: string; code: string; label: string }[]
+  classes: { id: string; code: string; label: string; cycle: string; niveau: string }[]
+  availableTeachers: { id: string; code: string; nom: string; prenoms: string }[]
+  canManageDepartmentTeachers: boolean
+  canActivatePrograms: boolean
+  teachers: { id: string; code: string; nom: string; prenoms: string }[]
+  courseUnits: { id: string; code: string; label: string }[]
+}
+export type DepartmentAssignment = {
+  id: string
+  teacher_id: string
+  teacher_code: string
+  nom: string
+  prenoms: string
+  course_unit_id: string
+  course_code: string
+  course_label: string
+  duty: string
+  valid_from: string
+  valid_until: string | null
+  status: string
+}
+export type EnrollmentReferences = {
+  programs: {
+    id: string
+    code: string
+    version: string
+    class_id: string
+    class_code: string
+    class_label: string
+  }[]
+  promotions: {
+    id: string
+    code: string
+    label: string
+    academic_year_id: string
+    academic_year: string
+    class_id: string
+    class_code: string
+    class_label: string
+  }[]
+  groups: { id: string; class_id: string; code: string; label: string }[]
+}
+export type DepartmentEnrollment = {
+  enrollment_id: string
+  student_id: string
+  matricule: string
+  nom: string
+  prenoms: string
+  email: string | null
+  reference: string
+  enrolled_at: string
+  status: string
+  academic_year: string
+  program_id: string
+  program_code: string
+  program_version: string
+  promotion_id: string
+  promotion_code: string
+  promotion_label: string
+  class_id: string
+  class_code: string
+  class_label: string
+  group_id: string | null
+  group_code: string | null
+  group_label: string | null
+  placement_from: string
+  placement_until: string | null
+}
+export type DepartmentStudentRecord = {
+  id: string
+  matricule: string
+  nom: string
+  prenoms: string
+  email: string | null
+}
+export type ProgrammeInput = {
+  code: string
+  version: string
+  filiereId: string
+  classeId: string
+  effectiveFrom: string
+  effectiveUntil: string | null
+  status: 'BROUILLON' | 'INACTIF'
+}
+export type AssignmentInput = {
+  teacherId: string
+  courseUnitId: string
+  duty: 'COORDINATOR' | 'LECTURER' | 'ASSISTANT' | 'OTHER'
+  validFrom: string
+  validUntil: string | null
+}
+
+export const departmentApi = {
+  list: () => request<Department[]>('/referentiel/departements'),
+  overview: (id: string) => request<DepartmentOverview>(`/departements/${id}/overview`),
+  references: (id: string) => request<DepartmentReferences>(`/departements/${id}/references`),
+  programmes: (id: string) => request<DepartmentProgram[]>(`/departements/${id}/programmes`),
+  assignments: (id: string) => request<DepartmentAssignment[]>(`/departements/${id}/affectations`),
+  enrollmentReferences: (id: string) => request<EnrollmentReferences>(`/departements/${id}/scolarite/references`),
+  studentRecords: (id: string) => request<DepartmentStudentRecord[]>(`/departements/${id}/scolarite/dossiers`),
+  enrollments: (id: string) => request<DepartmentEnrollment[]>(`/departements/${id}/scolarite/inscriptions`),
+  createEnrollment: (id: string, input: {
+    studentId?: string
+    nom?: string
+    prenoms?: string
+    dateNaissance?: string | null
+    email?: string | null
+    telephone?: string | null
+    promotionId: string
+    programId: string
+    groupId?: string | null
+    enrolledAt: string
+  }) => request<{
+    studentId: string
+    matricule: string
+    enrollmentId: string
+    reference: string
+    status: string
+  }>(`/departements/${id}/scolarite/inscriptions`, { method: 'POST', body: JSON.stringify(input) }),
+  validateEnrollment: (id: string, enrollmentId: string) =>
+    request<{ enrollmentId: string; status: string; coursesEnrolled: number }>(
+      `/departements/${id}/scolarite/inscriptions/${enrollmentId}/validation`,
+      { method: 'PUT' },
+    ),
+  transferEnrollment: (id: string, enrollmentId: string, input: {
+    programId: string
+    promotionId: string
+    groupId?: string | null
+    effectiveOn: string
+    reason: string
+  }) => request<{
+    enrollmentId: string
+    placementId: string
+    programId: string
+    promotionId: string
+    effectiveOn: string
+    status: string
+  }>(`/departements/${id}/scolarite/inscriptions/${enrollmentId}/transferts`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  }),
+  createGroup: (id: string, classId: string, input: { code: string; label: string }) =>
+    request<{ id: string; classId: string; code: string; label: string }>(
+      `/departements/${id}/scolarite/classes/${classId}/groupes`,
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
+  createProgramme: (id: string, input: ProgrammeInput) => request<{ id: string; status: string }>(`/departements/${id}/programmes`, { method: 'POST', body: JSON.stringify(input) }),
+  updateProgramme: (id: string, programmeId: string, input: ProgrammeInput) => request<{ id: string; status: string }>(`/departements/${id}/programmes/${programmeId}`, { method: 'PUT', body: JSON.stringify(input) }),
+  createAssignment: (id: string, input: AssignmentInput) => request<{ id: string; status: string }>(`/departements/${id}/affectations`, { method: 'POST', body: JSON.stringify(input) }),
+}
+
+export type WorkflowReferences = {
+  academicYears: { id: string; label: string }[]
+  evaluationTypes: { id: string; code: string; label: string }[]
+  teachingAssignments: { id: string; course_code: string; course_label: string; teacher: string }[]
+}
+export type GradeCampaign = {
+  id: string
+  libelle: string
+  annee_id: string
+  annee: string
+  date_ouverture: string
+  date_fermeture: string
+  statut: string
+  submissions: number
+  evaluations: number
+}
+export type DepartmentEvaluation = {
+  id: string
+  teacher_id: string
+  libelle: string
+  date_evaluation: string
+  bareme: number
+  session: string | null
+  statut: string
+  type_evaluation: string
+  course_code: string
+  course_label: string
+  teacher: string
+  grades: number
+}
+export type GradeSubmission = {
+  id: string
+  statut: string
+  date_depot: string
+  numero_version: number
+  campagne_id: string | null
+  campagne: string | null
+  evaluation: string
+  course_code: string
+  teacher: string
+  lines_read: number
+  valid_lines: number
+  error_lines: number
+}
+export type TeacherGradeSubmission = {
+  id: string
+  statut: string
+  date_soumission: string
+  date_decision: string | null
+  commentaire_decision: string | null
+  evaluation_id: string
+  evaluation: string
+  course_code: string
+  course_label: string
+  teacher_code: string
+  teacher_last_name: string
+  teacher_first_names: string
+  lines: number
+}
+export type TeacherCorrectionAuthorization = {
+  id: string
+  evaluation_id: string
+  enseignant_id: string
+  motif: string
+  date_debut: string
+  date_expiration: string
+  date_fermeture: string | null
+  evaluation: string
+  course_code: string
+  teacher_code: string
+  teacher_last_name: string
+  teacher_first_names: string
+  status: string
+}
+export type PlanningReferences = {
+  academicYears: { id: string; label: string }[]
+  promotions: { id: string; code: string; label: string; annee_id: string }[]
+  teachers: { id: string; code: string; nom: string; prenoms: string }[]
+  courseUnits: { id: string; code: string; label: string }[]
+  rooms: { id: string; code: string; label: string; capacity: number }[]
+  timeSlots: { id: string; weekday: number; starts_at: string; ends_at: string; label: string }[]
+}
+export type PlannedSession = {
+  id: string
+  date_seance: string
+  type_seance: string
+  statut: string
+  heure_debut: string
+  heure_fin: string
+  course_code: string
+  course: string
+  promotion: string
+  teacher: string
+  room: string
+}
+export type DepartmentRequest = {
+  id: string
+  reference_unique: string
+  objet: string
+  description: string | null
+  date_creation: string
+  priorite: string
+  statut_courant: string
+  type_demande: string
+  matricule: string
+  nom: string
+  prenoms: string
+}
+export type DepartmentReport = {
+  generatedAt: string
+  department: { id: string; code: string; label: string }
+  students: number
+  validatedEnrollments: number
+  activeTeachers: number
+  activePrograms: number
+  plannedSessions: number
+  openRequests: number
+  gradeSubmissionsPending: number
+}
+export type DepartmentSemester = {
+  id: string
+  code: string
+  libelle: string
+  annee_id: string
+  annee: string
+  date_debut: string
+  date_fin: string
+}
+export type CurriculumModule = {
+  ue_element_id: string
+  code_ec: string
+  intitule: string
+  credits: number
+  coefficient: number | null
+  code_ue: string
+  ue_intitule: string
+  programme: string
+  version: string
+}
+export type GradeDeliberation = {
+  id: string
+  semestre_id: string
+  semestre: string
+  semestre_libelle: string
+  annee: string
+  date_deliberation: string
+  date_limite_reclamation: string
+  statut: string
+  effectif: number
+}
+export type GradeAppeal = {
+  id: string
+  reference_unique: string
+  motif: string
+  statut: string
+  date_creation: string
+  commentaire_decision: string | null
+  matricule: string
+  nom: string
+  prenoms: string
+  code_ec: string
+  module: string
+  semestre_id: string
+  pieces: number
+  piece_id: string | null
+  piece_name: string | null
+}
+export type AppealAssessment = {
+  note_id: string
+  evaluation_id: string
+  evaluation: string
+  categorie: string
+  session: string
+  note_actuelle: number
+  bareme: number
+}
+export type RetakeSchedule = {
+  id: string
+  annee_id: string
+  annee: string
+  date_session: string
+  date_definition: string
+}
+export type PublishedStudentResult = {
+  result_id: string
+  semester_id: string
+  semester_code: string
+  semester: string
+  academic_year: string
+  code_ec: string
+  module: string
+  mcc: number
+  nef: number
+  moyenne: number
+  coefficient: number
+  credits_obtenus: number
+  module_status: string
+  moyenne_semestre: number
+  semester_credits_expected: number
+  semester_credits_earned: number
+  deliberation_id: string
+  appeal_deadline: string
+  appeal_count: number
+}
+export type StudentGradeAppeal = {
+  id: string
+  reference_unique: string
+  resultat_ec_id: string
+  motif: string
+  statut: string
+  date_creation: string
+  commentaire_decision: string | null
+  code_ec: string
+  module: string
+}
+export type StudentAnnouncement = {
+  id: string
+  titre: string
+  contenu: string
+  date_publication: string
+  date_fin: string | null
+  departement: string | null
+}
+export type StudentTimetableSession = {
+  id: string
+  date_seance: string
+  type_seance: string
+  statut: string
+  heure_debut: string
+  heure_fin: string
+  code_ec: string
+  cours: string
+  promotion_code: string
+  promotion: string
+  code_salle: string
+  salle: string
+  departement: string
+}
+export type PortalNotification = {
+  id: string
+  annonce_id: string | null
+  demande_id: string | null
+  contenu: string
+  date_creation: string
+  date_lecture: string | null
+  statut: string
+  titre_annonce: string | null
+}
+export type ManagedAnnouncement = {
+  id: string
+  departement_id: string | null
+  departement: string | null
+  titre: string
+  contenu: string
+  statut: string
+  date_creation: string
+  date_publication: string | null
+  date_debut: string
+  date_fin: string | null
+}
+
+export const departmentWorkflowApi = {
+  references: (id: string) => request<WorkflowReferences>(`/departements/${id}/workflows/references`),
+  campaigns: (id: string) => request<GradeCampaign[]>(`/departements/${id}/campagnes`),
+  createCampaign: (id: string, input: { label: string; academicYearId: string; opensAt: string; closesAt: string }) =>
+    request<{ id: string; status: string }>(`/departements/${id}/campagnes`, { method: 'POST', body: JSON.stringify(input) }),
+  changeCampaignStatus: (id: string, campaignId: string, status: string) =>
+    request<{ id: string; status: string }>(`/departements/${id}/campagnes/${campaignId}/statut`, { method: 'PUT', body: JSON.stringify({ status }) }),
+  evaluations: (id: string) => request<DepartmentEvaluation[]>(`/departements/${id}/evaluations`),
+  createEvaluation: (id: string, input: { assignmentId: string; typeId: string; title: string; date: string; scale: number; session: string }) =>
+    request<{ id: string; status: string }>(`/departements/${id}/evaluations`, { method: 'POST', body: JSON.stringify(input) }),
+  importGrades: async (id: string, evaluationId: string, campaignId: string, file: File) => {
+    const data = new FormData()
+    data.append('file', file)
+    const response = await fetch(`${apiUrl}/departements/${id}/evaluations/${evaluationId}/import?campaignId=${encodeURIComponent(campaignId)}`, {
+      method: 'POST',
+      headers: authorization ? { Authorization: authorization } : {},
+      body: data,
+    })
+    if (!response.ok) throw new Error((await response.text()) || 'Import des notes impossible.')
+    return response.json() as Promise<{ importId: string; status: string; validLines: number; rejectedLines: number }>
+  },
+  submissions: (id: string) => request<GradeSubmission[]>(`/departements/${id}/soumissions`),
+  teacherSubmissions: (id: string) =>
+    request<TeacherGradeSubmission[]>(`/departements/${id}/enseignant/soumissions`),
+  decideTeacherSubmission: (id: string, submissionId: string, decision: 'VALIDER' | 'RETOURNER', comment: string) =>
+    request<{ id: string; status: string }>(
+      `/departements/${id}/enseignant/soumissions/${submissionId}/decision`,
+      { method: 'PUT', body: JSON.stringify({ decision, comment }) },
+    ),
+  correctionAuthorizations: (id: string) =>
+    request<TeacherCorrectionAuthorization[]>(`/departements/${id}/enseignant/autorisations`),
+  authorizeTeacherCorrection: (id: string, input: {
+    teacherId: string; evaluationId: string; startsAt: string; expiresAt: string; reason: string
+  }) =>
+    request<{ id: string; status: string }>(`/departements/${id}/enseignant/autorisations`, {
+      method: 'POST', body: JSON.stringify(input),
+    }),
+  closeTeacherCorrection: (id: string, authorizationId: string) =>
+    request<{ id: string; status: string }>(
+      `/departements/${id}/enseignant/autorisations/${authorizationId}/fermeture`,
+      { method: 'PUT' },
+    ),
+  decideSubmission: (id: string, importId: string, decision: 'VALIDER' | 'REJETER', comment: string) =>
+    request<{ id: string; status: string }>(`/departements/${id}/soumissions/${importId}/decision`, { method: 'PUT', body: JSON.stringify({ decision, comment }) }),
+  semesters: (id: string) => request<DepartmentSemester[]>(`/departements/${id}/semestres`),
+  curriculum: (id: string, semesterId: string) =>
+    request<CurriculumModule[]>(`/departements/${id}/semestres/${semesterId}/maquette`),
+  setCoefficient: (id: string, ueElementId: string, coefficient: number) =>
+    request(`/departements/${id}/ue-elements/${ueElementId}/coefficient`, { method: 'PUT', body: JSON.stringify({ coefficient }) }),
+  deliberations: (id: string) => request<GradeDeliberation[]>(`/departements/${id}/deliberations`),
+  calculateDeliberation: (id: string, semesterId: string, appealDeadline: string) =>
+    request<{ id: string; status: string; students: number; modules: number }>(
+      `/departements/${id}/semestres/${semesterId}/deliberations`,
+      { method: 'POST', body: JSON.stringify({ appealDeadline }) },
+    ),
+  publishDeliberation: (id: string, deliberationId: string) =>
+    request<{ id: string; status: string }>(`/departements/${id}/deliberations/${deliberationId}/publication`, { method: 'PUT' }),
+  gradeAppeals: (id: string) => request<GradeAppeal[]>(`/departements/${id}/reclamations`),
+  appealAssessments: (id: string, appealId: string) =>
+    request<AppealAssessment[]>(`/departements/${id}/reclamations/${appealId}/evaluations`),
+  decideGradeAppeal: (
+    id: string, appealId: string, decision: 'ACCEPTER' | 'REJETER', comment: string,
+    correction?: { noteId: string; correctedValue: number },
+  ) =>
+    request<{ id: string; status: string }>(`/departements/${id}/reclamations/${appealId}/decision`, {
+      method: 'PUT', body: JSON.stringify({
+        decision, comment, noteId: correction?.noteId, correctedValue: correction?.correctedValue,
+      }),
+    }),
+  retakeSchedules: (id: string) => request<RetakeSchedule[]>(`/departements/${id}/rattrapages`),
+  setRetakeSchedule: (id: string, yearId: string, dateSession: string) =>
+    request<{ id: string; status: string; dateSession: string }>(`/departements/${id}/annees/${yearId}/rattrapage`, {
+      method: 'PUT', body: JSON.stringify({ dateSession }),
+    }),
+  downloadAppealAttachment: async (id: string, appealId: string, pieceId: string, fileName: string) => {
+    const response = await fetch(`${apiUrl}/departements/${id}/reclamations/${appealId}/pieces/${pieceId}`, {
+      headers: authorization ? { Authorization: authorization } : {},
+    })
+    if (!response.ok) throw new Error((await response.text()) || 'Téléchargement de la pièce jointe impossible.')
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = fileName
+    anchor.click()
+    URL.revokeObjectURL(url)
+  },
+  planningReferences: (id: string) => request<PlanningReferences>(`/departements/${id}/planification/options`),
+  sessions: (id: string) => request<PlannedSession[]>(`/departements/${id}/seances`),
+  publishSession: (id: string, sessionId: string, status: 'CONFIRMEE' | 'PUBLIEE') =>
+    request<{ id: string; status: string }>(`/departements/${id}/seances/${sessionId}/publication`, {
+      method: 'PUT', body: JSON.stringify({ status }),
+    }),
+  createSession: (id: string, input: {
+    academicYearId: string; promotionId: string; teacherId: string; courseUnitId: string
+    roomId: string; timeSlotId: string; date: string; sessionType: string
+  }) => request<{ id: string; scheduleId: string; status: string }>(`/departements/${id}/seances`, { method: 'POST', body: JSON.stringify(input) }),
+  requests: (id: string) => request<DepartmentRequest[]>(`/departements/${id}/demandes`),
+  changeRequestStatus: (id: string, requestId: string, status: string, reason: string) =>
+    request<{ id: string; status: string }>(`/departements/${id}/demandes/${requestId}/statut`, { method: 'PUT', body: JSON.stringify({ status, reason }) }),
+  report: (id: string) => request<DepartmentReport>(`/departements/${id}/rapports`),
+}
+
+export type Resource = { name: string; label: string }
+export type Column = { name: string; type: string; nullable: boolean; default_value: string | null }
+export type StudentAccountOption = {
+  id: string
+  matricule: string
+  nom: string
+  prenoms: string
+  email: string | null
+}
+export type LinkedStudentAccount = {
+  id: string
+  matricule: string
+  nom: string
+  prenoms: string
+  login: string
+}
+export type TeacherAccountOption = {
+  id: string
+  code: string
+  nom: string
+  prenoms: string
+  email: string | null
+}
+export type DepartmentHeadAccountOptions = {
+  teachers: TeacherAccountOption[]
+  departments: StudentRequestReference[]
+}
+export type TeacherAccountOptions = {
+  teachers: TeacherAccountOption[]
+  linked: (TeacherAccountOption & { login: string; account_status: string })[]
+}
+export type StudentRequestReference = {
+  id: string
+  code: string
+  label: string
+}
+export type StudentRequest = {
+  id: string
+  reference: string
+  subject: string
+  description: string | null
+  createdAt: string
+  priority: string
+  status: string
+  type: string
+  department: string | null
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${apiUrl}${path}`, { headers: { 'Content-Type': 'application/json', ...(authorization ? { Authorization: authorization } : {}) }, ...init })
+  if (!response.ok) {
+    const detail = await response.text()
+    if (response.status === 401) throw new Error('Identifiant ou mot de passe incorrect.')
+    if (response.status === 403 && !detail) throw new Error('Ce compte ne dispose pas des droits nécessaires.')
+    throw new Error(detail || `La requête a échoué (HTTP ${response.status}).`)
+  }
+  return response.status === 204 ? (undefined as T) : (response.json() as Promise<T>)
+}
+
+export const administrationApi = {
+  resources: () => request<Resource[]>('/admin/resources'),
+  announcements: () => request<ManagedAnnouncement[]>('/admin/annonces'),
+  createAnnouncement: (input: { title: string; content: string; startsAt: string; endsAt: string | null }) =>
+    request<{ id: string; status: string }>('/admin/annonces', { method: 'POST', body: JSON.stringify(input) }),
+  publishAnnouncement: (id: string) =>
+    request<{ id: string; status: string }>(`/admin/annonces/${id}/publication`, { method: 'PUT' }),
+  columns: (resource: string) => request<Column[]>(`/admin/${resource}/columns`),
+  rows: (resource: string) => request<Record<string, unknown>[]>(`/admin/${resource}`),
+  create: (resource: string, values: Record<string, string>) => request(`/admin/${resource}`, { method: 'POST', body: JSON.stringify(values) }),
+  update: (resource: string, id: string, values: Record<string, string>) => request(`/admin/${resource}/${id}`, { method: 'PUT', body: JSON.stringify(values) }),
+  remove: (resource: string, id: string) => request<void>(`/admin/${resource}/${id}`, { method: 'DELETE' }),
+  studentAccountOptions: () => request<StudentAccountOption[]>('/admin/student-accounts/options'),
+  linkedStudentAccounts: () => request<LinkedStudentAccount[]>('/admin/student-accounts/linked'),
+  createStudentAccount: (payload: { studentId: string; login: string; email: string; initialPassword: string }) =>
+    request<{ id: string; login: string; student: Pick<StudentAccountOption, 'id' | 'matricule' | 'nom' | 'prenoms'>; role: string }>('/admin/student-accounts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  resetStudentPassword: (studentId: string, initialPassword: string) =>
+    request<{ status: string }>(`/admin/student-accounts/${studentId}/password`, {
+      method: 'PUT',
+      body: JSON.stringify({ initialPassword }),
+    }),
+  teacherAccountOptions: () => request<TeacherAccountOptions>('/admin/teacher-accounts/options'),
+  createTeacherAccount: (payload: { teacherId: string; login: string; email: string; initialPassword: string }) =>
+    request<{ id: string; login: string; teacher: TeacherAccountOption; role: string }>('/admin/teacher-accounts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  departmentHeadAccountOptions: () => request<DepartmentHeadAccountOptions>('/admin/department-head-accounts/options'),
+  createDepartmentHeadAccount: (payload: {
+    teacherId: string
+    departmentId: string
+    login: string
+    email: string
+    initialPassword: string
+    validFrom: string
+    validUntil: string | null
+    appointmentReference: string
+  }) => request<{
+    id: string
+    login: string
+    teacher: Pick<TeacherAccountOption, 'id' | 'code' | 'nom' | 'prenoms'>
+    department: Pick<StudentRequestReference, 'id' | 'code' | 'label'>
+    responsibilityId: string
+    status: string
+  }>('/admin/department-head-accounts', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  }),
+}
+
+export const departmentAnnouncementApi = {
+  list: (departmentId: string) => request<ManagedAnnouncement[]>(`/departements/${departmentId}/annonces`),
+  create: (departmentId: string, input: { title: string; content: string; startsAt: string; endsAt: string | null }) =>
+    request<{ id: string; status: string }>(`/departements/${departmentId}/annonces`, {
+      method: 'POST', body: JSON.stringify(input),
+    }),
+  publish: (departmentId: string, announcementId: string) =>
+    request<{ id: string; status: string }>(
+      `/departements/${departmentId}/annonces/${announcementId}/publication`, { method: 'PUT' },
+    ),
+}
+
+export const studentPortalApi = {
+  references: () => request<{
+    requestTypes: StudentRequestReference[]
+    departments: StudentRequestReference[]
+    academicYears: StudentRequestReference[]
+  }>('/etudiants/me/demandes/references'),
+  listRequests: () => request<StudentRequest[]>('/etudiants/me/demandes'),
+  announcements: () => request<StudentAnnouncement[]>('/etudiants/me/annonces'),
+  timetable: () => request<StudentTimetableSession[]>('/etudiants/me/emploi-du-temps'),
+  notifications: () => request<PortalNotification[]>('/etudiants/me/notifications'),
+  markNotificationRead: (notificationId: string) =>
+    request<{ id: string; status: string }>(`/etudiants/me/notifications/${notificationId}/lecture`, { method: 'PUT' }),
+  createRequest: (payload: {
+    typeId: string
+    subject: string
+    description: string
+    departmentId: string
+    academicYearId: string
+  }) => request<{ id: string; reference: string; status: string }>('/etudiants/me/demandes', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  }),
+  publishedResults: () => request<PublishedStudentResult[]>('/etudiants/me/resultats'),
+  gradeAppeals: () => request<StudentGradeAppeal[]>('/etudiants/me/resultats/reclamations'),
+  submitGradeAppeal: async (resultId: string, reason: string, file: File | null) => {
+    const data = new FormData()
+    data.append('reason', reason)
+    if (file) data.append('file', file)
+    const response = await fetch(`${apiUrl}/etudiants/me/resultats/${resultId}/reclamations`, {
+      method: 'POST',
+      headers: authorization ? { Authorization: authorization } : {},
+      body: data,
+    })
+    if (!response.ok) {
+      const detail = await response.text()
+      if (response.status === 401) throw new Error('Identifiant ou mot de passe incorrect.')
+      throw new Error(detail || `Réclamation impossible (HTTP ${response.status}).`)
+    }
+    return response.json() as Promise<{ id: string; reference: string; status: string }>
+  },
+}
+

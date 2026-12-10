@@ -1,0 +1,32 @@
+@startuml
+left to right direction
+actor "Direction générale" as DG
+actor "Directeur des études" as DE
+rectangle "Espace Direction générale" {
+  usecase "Consulter indicateurs institutionnels autorisés" as Indicators
+  usecase "Consulter rapports consolidés" as Reports
+  usecase "Consulter état des activités académiques" as Activities
+  usecase "Examiner une décision soumise à approbation" as Review
+  usecase "Approuver si délégation accordée" as Approve
+  usecase "Appliquer filtre par permission et besoin d'en connaître" as Scope
+  usecase "Tracer consultation sensible" as Audit
+}
+DG --> Indicators
+DG --> Reports
+DG --> Activities
+DG --> Review
+DG --> Approve
+DE --> Reports
+Activities ..> Scope : <<include>>
+Indicators ..> Scope : <<include>>
+Reports ..> Scope : <<include>>
+Review ..> Scope : <<include>>
+Approve ..> Scope : <<include>>
+Review ..> Audit : <<include>>
+Approve ..> Audit : <<include>>
+note bottom
+  La Direction générale ne reçoit pas automatiquement
+  la lecture des notes nominatives ni le pouvoir
+  d'éditer ou publier des résultats.
+end note
+@enduml

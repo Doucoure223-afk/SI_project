@@ -1,0 +1,74 @@
+flowchart LR
+  subgraph Clients["Couche présentation"]
+    Browser["Navigateur ordinateur"]
+    Mobile["Client mobile futur"]
+    Vue["Vue 3 + TypeScript\nPortail responsive"]
+  end
+  subgraph Application["Couche logique métier — monolithe modulaire Spring Boot"]
+    API["API REST / Spring Security"]
+    IAM["Identité et autorisations"]
+    REF["Organisation et référentiels"]
+    STUDENT["Dossiers et inscriptions"]
+    TEACHING["Pédagogie et affectations"]
+    IMPORT["Imports historiques"]
+    GRADE["Notes et campagnes"]
+    RESULT["Délibérations et résultats"]
+    TIMETABLE["Emplois du temps"]
+    REQUEST["Demandes et réclamations"]
+    DOC["Documents officiels"]
+    NOTIF["Notifications"]
+    REPORT["Rapports autorisés"]
+    AUDIT["Audit et historisation"]
+  end
+  subgraph Data["Couche données"]
+    PG[("PostgreSQL\nSource transactionnelle")]
+    FILES[("Stockage documentaire protégé\nMétadonnées en PostgreSQL")]
+    OUTBOX[("Outbox / tâches persistées")]
+  end
+  subgraph External["Services externes — uniquement après arbitrage"]
+    Mail["Courriel / SMS"]
+    Pay["Paiement distant\noption à confirmer"]
+    Identity["Identité fédérée\noption à confirmer"]
+  end
+  Browser --> Vue
+  Mobile -. "API partagée" .-> API
+  Vue -->|HTTPS| API
+  API --> IAM
+  API --> REF
+  API --> STUDENT
+  API --> TEACHING
+  API --> IMPORT
+  API --> GRADE
+  API --> RESULT
+  API --> TIMETABLE
+  API --> REQUEST
+  API --> DOC
+  API --> REPORT
+  IAM --> PG
+  REF --> PG
+  STUDENT --> PG
+  TEACHING --> PG
+  IMPORT --> PG
+  IMPORT --> FILES
+  GRADE --> PG
+  RESULT --> PG
+  RESULT --> DOC
+  TIMETABLE --> PG
+  REQUEST --> PG
+  REQUEST --> FILES
+  DOC --> PG
+  DOC --> FILES
+  NOTIF --> OUTBOX
+  AUDIT --> PG
+  IAM -. "autorise et journalise" .-> AUDIT
+  STUDENT -. "événements audités" .-> AUDIT
+  GRADE -. "événements audités" .-> AUDIT
+  RESULT -. "événements audités" .-> AUDIT
+  DOC -. "événements audités" .-> AUDIT
+  REQUEST -. "événements audités" .-> AUDIT
+  RESULT --> OUTBOX
+  DOC --> OUTBOX
+  OUTBOX --> NOTIF
+  NOTIF -. "canal configurable" .-> Mail
+  API -. "intégration à approuver" .-> Pay
+  IAM -. "intégration à approuver" .-> Identity

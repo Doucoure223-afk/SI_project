@@ -1,0 +1,24 @@
+﻿ID;Cas d'utilisation;Groupes/domaines;Couverture V1.1;Commentaire
+UC-01;Authentification et habilitations;G03;Couvert structurellement;"PERSONNE, UTILISATEUR, ROLE, PERMISSION, UTILISATEUR_ROLE ; l'autorisation effective reste à appliquer côté backend."
+UC-02;Choix du contexte académique;G01-G02;Couvert;Année, semestre, département, classe, promotion, programme versionné, UE/EC, inscriptions.
+UC-03;Consultation des affectations pédagogiques;G03-G04;Couvert;Interventions départementales et affectations d'enseignement distinctes.
+UC-04;Ouverture et pilotage d'une campagne;G07;Couvert;"CAMPAGNE_SAISIE et CAMPAGNE_PERIMETRE ; transitions et délégations à valider."
+UC-05;Génération d'un modèle de notes;G05-G06;Couvert;MODELE_IMPORT, MODELE_COLONNE, GENERATION_MODELE et snapshots.
+UC-06;Dépôt d'un fichier Excel/CSV;G06;Couvert;FICHIER_DOCUMENT, IMPORTATION et empreinte SHA-256.
+UC-07;Contrôle et rapport d'import;G06;Couvert;EXECUTION_IMPORT, LIGNE_IMPORTATION, ANOMALIE_IMPORT, RAPPORT_IMPORT.
+UC-08;Correction et redépôt/version;G06-G07;Partiel;"VERSION_SOUMISSION et DEMANDE_CORRECTION ; politique atomique/partielle et anti-cycle à tester."
+UC-09;Soumission des notes par l'enseignant;G05-G07;Partiel;"Données présentes ; états précis, signatures et séquence de validation à arbitrer."
+UC-10;Vérification/retour au déposant;G07;Partiel;"VALIDATION et historique d'audit ; matrice d'étapes et autorités à confirmer."
+UC-11;Préparation et composition du jury;G07;Partiel;"DELIBERATION et PARTICIPATION_JURY ; quorum et composition officielle à valider."
+UC-12;Saisie des décisions de délibération;G05-G07;Couvert structurellement;"DECISION_DELIBERATION conserve la décision humaine ; pas de décision algorithmique."
+UC-13;Génération et publication des résultats;G05-G07;Partiel;"RESULTAT_* et RELEVE_NOTES ; publication liée au relevé, autorité et statut final à valider."
+UC-14;Dépôt d'une demande étudiante;G08;Couvert;DEMANDE_ETUDIANT, TYPE_DEMANDE, MODELE_DEMANDE, pièces et accusé.
+UC-15;Affectation et traitement d'une demande;G08;Couvert structurellement;AFFECTATION_DEMANDE, HISTORIQUE_STATUT, ECHANGE, DECISION, VERIFICATION_PIECE.
+UC-16;Communication départementale;G09;Couvert structurellement;"Espaces, messages, participations ; contrôle d'accès backend obligatoire."
+UC-17;Consultation emplois du temps/séances;G04;Couvert structurellement;"EMPLOI_TEMPS, SEANCE_PLANIFIEE, SEANCE_REALISEE ; règles de conflits et calendrier à tester."
+UC-18;Consultation de documents/relevés;G06-G07;Partiel;"Métadonnées de fichiers et RELEVE_NOTES ; archives historiques et délivrance officielle plus larges à cadrer."
+UC-19;Administration des référentiels et comptes;G01-G03;Couvert structurellement;"Référentiels, profils, rôles, mandats ; interface et matrice de permissions à construire."
+UC-20;Assistant institutionnel RAG;Hors périmètre transactionnel;Non couvert volontairement;"Le corpus documentaire, les sources et l'index vectoriel relèvent d'un service distinct ; ne pas mélanger avec les données académiques transactionnelles."
+UC-21;Admission et candidature eCandidat;Extension hors neuf groupes actuels;Non couvert;"Le cahier des charges décrit un parcours candidat ; modèle d'intégration et propriétaire de données à cadrer."
+UC-22;Frais, paiements et rapprochements;Extension hors neuf groupes actuels;Non couvert;À traiter dans un domaine financier distinct, après cadrage des règles, prestataires et autorisations.
+UC-23;Archives/diplômes/attestations historiques;Extension transverse à cadrer;Partiel;RELEVE_NOTES et fichiers forment une base, mais la preuve de parcours, diplôme et émission officielle exigent un modèle dédié.

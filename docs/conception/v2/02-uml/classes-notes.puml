@@ -1,0 +1,186 @@
+@startuml
+hide empty members
+skinparam classAttributeIconSize 0
+
+class GradeEntry <<entity>> {
+  +id: UUID
+  +/currentStatus: GradeStatus
+  +latestRevision(): GradeRevision
+  +appendRevision(value: Decimal, actorId: UUID, reason: String): GradeRevision
+}
+class GradeCampaign <<entity>> {
+  +id: UUID
+  +status: CampaignStatus
+  +opensAt: Instant
+  +deadlineAt: Instant
+}
+class CampaignEvent <<entity>> {
+  +oldStatus: CampaignStatus [0..1]
+  +newStatus: CampaignStatus
+  +reason: String [0..1]
+  +occurredAt: Instant
+  +reopenedUntil: Instant [0..1]
+}
+class GradeRevision <<entity>> {
+  +id: UUID
+  +revisionNumber: int
+  +score: Decimal [0..1]
+  +status: GradeRevisionStatus
+  +sourceKind: GradeSource
+  +supersedesRevisionId: UUID [0..1]
+  +createdAt: Instant
+}
+class GradeSubmission <<entity>> {
+  +id: UUID
+  +submittedAt: Instant
+  +status: SubmissionStatus
+  +submit(): void
+}
+class GradeSubmissionLine <<entity>> {
+  +revisionId: UUID
+}
+class ImportBatch <<entity>> {
+  +id: UUID
+  +status: ImportStatus
+  +preview(): ImportReport
+  +validate(actorId: UUID): void
+}
+class ImportRow <<entity>> {
+  +id: UUID
+  +rowNumber: int
+  +status: ImportRowStatus
+  +anomalyCode: String [0..1]
+}
+class Deliberation <<entity>> {
+  +id: UUID
+  +reference: String
+  +rulesetVersion: String
+  +approve(actorId: UUID): void
+}
+class DeliberationDecision <<entity>> {
+  +id: UUID
+  +decisionCode: String
+  +reason: String [0..1]
+  +recordedAt: Instant
+}
+class DeliberationParticipant <<entity>> {
+  +duty: String
+  +attendanceStatus: String
+  +recordedAt: Instant
+}
+class AcademicResult <<entity>> {
+  +id: UUID
+  +version: int
+  +average: Decimal [0..1]
+  +status: ResultStatus
+  +publish(actorId: UUID): void
+}
+class ResultLine <<entity>> {
+  +moduleAverage: Decimal [0..1]
+  +creditsEarned: Decimal [0..1]
+}
+class ImportReport <<DTO>> {
+  +accepted: int
+  +rejected: int
+  +warnings: List<String>
+}
+class GradeWorkflowService <<service>> {
+  +submit(submissionId: UUID, actorId: UUID): void
+  +validate(submissionId: UUID, actorId: UUID): void
+  +reopenCampaign(campaignId: UUID, actorId: UUID, reason: String): void
+}
+class ResultCalculationService <<service>> {
+  +calculate(enrollmentId: UUID, periodId: UUID, ruleset: Ruleset): ResultDraft
+}
+class ResultPublicationService <<service>> {
+  +publish(resultId: UUID, actorId: UUID): void
+  +revisePublishedResult(resultId: UUID, reason: String, actorId: UUID): AcademicResult
+}
+class Ruleset <<value object>> {
+  +version: String
+  +formulaReference: String
+}
+class ResultDraft <<DTO>> {
+  +average: Decimal
+  +lines: List<ResultLineView>
+}
+enum GradeStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  RETURNED
+  VALIDATED
+  DELIBERATED
+  REJECTED
+}
+enum GradeRevisionStatus {
+  UNVERIFIED
+  PENDING
+  APPROVED
+  REJECTED
+}
+enum GradeSource {
+  MANUAL
+  HISTORICAL_IMPORT
+  CORRECTION
+}
+enum SubmissionStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  ACCEPTED
+  REJECTED
+}
+enum ImportStatus {
+  UPLOADED
+  ANALYZED
+  READY
+  VALIDATED
+  REJECTED
+}
+enum ImportRowStatus {
+  PENDING
+  MATCHED
+  WARNING
+  REJECTED
+  INTEGRATED
+}
+enum ResultStatus {
+  CALCULATED
+  DELIBERATED
+  APPROVED
+  PUBLISHED
+  SUPERSEDED
+}
+
+GradeEntry "1" *-- "1..*" GradeRevision
+GradeEntry "*" --> "1" CourseEnrollment
+GradeEntry "*" --> "1" Assessment
+GradeRevision "0..1" --> "0..1" GradeRevision : révision précédente
+GradeCampaign "0..*" -- "1..*" Assessment : couvre
+GradeCampaign "1" *-- "1..*" CampaignEvent
+CampaignEvent "*" --> "1" UserAccount : acteur
+GradeCampaign "1" o-- "0..*" GradeSubmission
+GradeSubmission "1" *-- "1..*" GradeSubmissionLine
+GradeSubmissionLine "*" --> "1" GradeEntry
+GradeSubmissionLine "*" --> "1" GradeRevision
+ImportBatch "1" *-- "1..*" ImportRow
+ImportRow "0..*" --> "0..1" StudentProfile : appariement
+ImportRow "1" --> "0..1" GradeRevision : provenance
+AcademicResult "1" *-- "0..*" ResultLine
+AcademicResult "*" --> "1" AcademicEnrollment
+Deliberation "1" *-- "1..*" DeliberationDecision
+Deliberation "1" *-- "1..*" DeliberationParticipant
+DeliberationParticipant "*" --> "1" UserAccount : participant
+AcademicResult "1" -- "0..1" DeliberationDecision : décision de cette version
+AcademicResult "0..1" --> "0..1" AcademicResult : version remplacée
+GradeWorkflowService ..> GradeCampaign
+GradeWorkflowService ..> GradeEntry
+ResultCalculationService ..> Ruleset
+ResultCalculationService ..> ResultDraft
+ResultPublicationService ..> AcademicResult
+note right of GradeRevision
+  Une correction ajoute une version avec auteur,
+  date, motif et approbation. L'historique importé
+  reste distingué de la validation pédagogique.
+end note
+@enduml

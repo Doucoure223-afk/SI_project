@@ -1,0 +1,42 @@
+@startuml
+left to right direction
+actor "Directeur des études" as Studies
+actor "Direction générale" as General
+actor "Chef de département" as Head
+actor "Membre du jury" as Jury
+rectangle "Pilotage et gouvernance académique" {
+  usecase "Consulter calendrier académique" as Calendar
+  usecase "Suivre activités départementales autorisées" as Follow
+  usecase "Consulter rapports consolidés" as Reports
+  usecase "Coordonner activités pédagogiques" as Coordinate
+  usecase "Consulter résultats selon délégation" as Results
+  usecase "Participer à délibération" as Deliberate
+  usecase "Approuver publication selon délégation" as Approve
+  usecase "Appliquer filtre de périmètre" as Scope
+  usecase "Tracer consultation sensible" as Audit
+}
+Studies --> Calendar
+Studies --> Follow
+Studies --> Reports
+Studies --> Coordinate
+Studies --> Results
+General --> Reports
+General --> Follow
+General --> Results
+Jury --> Deliberate
+Head --> Coordinate
+Head --> Follow
+Results ..> Scope : <<include>>
+Follow ..> Scope : <<include>>
+Reports ..> Scope : <<include>>
+Deliberate ..> Scope : <<include>>
+Results ..> Audit : <<include>>
+Deliberate ..> Audit : <<include>>
+Approve ..> Scope : <<include>>
+Approve ..> Audit : <<include>>
+note right of General
+  Aucune permission n'est acquise par le seul
+  intitulé hiérarchique. L'approbation n'est
+  attribuée qu'après décision institutionnelle.
+end note
+@enduml

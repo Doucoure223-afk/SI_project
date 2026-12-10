@@ -1,0 +1,53 @@
+@startuml
+left to right direction
+
+node "Poste utilisateur" {
+  artifact "Navigateur moderne" as Browser
+  artifact "Application mobile future" as Mobile
+}
+
+cloud "Réseau institutionnel / Internet" as Network
+
+node "Zone de services applicatifs" {
+  node "Proxy TLS / terminaison HTTPS" as Proxy
+  node "Serveur d'application" {
+    artifact "Frontend Vue compilé\n(serveur statique)" as Frontend
+    artifact "Application Spring Boot\nmonolithe modulaire" as Backend
+    artifact "Scheduler / consommateurs outbox\n(dans le déploiement backend)" as Jobs
+  }
+}
+
+node "Zone de données privée" {
+  database "PostgreSQL\nbase transactionnelle" as DB
+  folder "Stockage documentaire protégé\nS3-compatible ou équivalent" as FileStore
+  artifact "Sauvegardes chiffrées\nsite distinct à définir" as Backup
+}
+
+cloud "Passerelle courriel/SMS\nsi approuvée" as Messaging
+cloud "Passerelle de paiement\noption à confirmer" as Payment
+cloud "Fournisseur d'identité\noption à confirmer" as Identity
+
+Browser --> Network
+Mobile ..> Network
+Network --> Proxy : TLS
+Proxy --> Frontend : HTTPS interne
+Proxy --> Backend : HTTPS / API
+Frontend --> Backend : appels same-origin ou HTTPS
+Backend --> DB : connexion privée TLS
+Backend --> FileStore : accès identité de service
+Jobs --> DB : tâches persistées
+Jobs --> FileStore : génération/lecture contrôlée
+Jobs ..> Messaging : API sécurisée
+Backend ..> Payment : intégration optionnelle
+Backend ..> Identity : fédération optionnelle
+DB --> Backup : sauvegarde chiffrée
+FileStore --> Backup : sauvegarde/versioning
+
+note bottom
+  Topologie logique, pas une capacité d'hébergement décidée.
+  Le nombre d'instances, la haute disponibilité, la résidence
+  des données, RPO/RTO et les opérateurs sont à valider.
+  Les secrets sont injectés depuis une gestion de secrets,
+  jamais stockés dans le dépôt ou une image applicative.
+end note
+@enduml

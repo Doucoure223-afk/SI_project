@@ -1,0 +1,39 @@
+@startuml
+left to right direction
+actor "Administrateur fonctionnel" as Admin
+actor "Administrateur technique" as Ops
+actor "Responsable d'import habilité" as Importer
+actor "Fournisseur d'identité" as IdP
+rectangle "Administration et sécurité" {
+  usecase "Gérer référentiels" as Refs
+  usecase "Gérer comptes et rôles" as Accounts
+  usecase "Affecter permissions par périmètre" as Grants
+  usecase "Importer données historiques" as Import
+  usecase "Analyser et prévisualiser lot" as Preview
+  usecase "Valider intégration du lot" as Validate
+  usecase "Consulter journaux d'audit" as Audit
+  usecase "Gérer configuration technique" as Config
+  usecase "Authentifier utilisateur" as Auth
+  usecase "Vérifier moindre privilège" as LeastPrivilege
+}
+Admin --> Refs
+Admin --> Accounts
+Admin --> Grants
+Admin --> Audit
+Importer --> Import
+Importer --> Validate
+Ops --> Config
+Ops --> Audit
+IdP --> Auth
+Import ..> Preview : <<include>>
+Validate ..> LeastPrivilege : <<include>>
+Grants ..> LeastPrivilege : <<include>>
+Accounts ..> Audit : <<include>>
+Validate ..> Audit : <<include>>
+Config ..> Audit : <<include>>
+Auth ..> LeastPrivilege : <<include>>
+note bottom
+  L'administration technique n'accorde pas de droit métier par défaut.
+  Les actions d'administration à privilèges sont elles-mêmes auditées.
+end note
+@enduml

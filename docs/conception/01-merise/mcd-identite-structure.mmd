@@ -1,0 +1,82 @@
+erDiagram
+  INSTITUTION {
+    identifiant id
+    texte code
+    texte nom
+  }
+  DEPARTMENT {
+    identifiant id
+    texte code
+    texte nom
+    bool actif
+  }
+  PERSON {
+    identifiant id
+    texte nom
+    texte prenoms
+    date date_naissance
+    texte email
+    texte telephone
+    texte adresse
+    texte ville
+    texte reference_identite
+  }
+  USER_ACCOUNT {
+    identifiant id
+    texte identifiant_connexion
+    texte empreinte_mot_de_passe
+    texte statut
+    date_heure cree_le
+  }
+  ROLE {
+    identifiant id
+    texte code
+    texte libelle
+  }
+  PERMISSION {
+    identifiant id
+    texte code
+    texte action
+    texte ressource
+  }
+  ROLE_ASSIGNMENT {
+    identifiant id
+    date debut_validite
+    date fin_validite
+    texte portee
+  }
+  ROLE_PERMISSION {
+    identifiant id
+  }
+  LOGIN_SESSION {
+    identifiant id
+    date_heure ouverte_le
+    date_heure expire_le
+    date_heure fermee_le
+    texte empreinte_client
+  }
+  PASSWORD_RESET {
+    identifiant id
+    date_heure demande_le
+    date_heure expire_le
+    date_heure utilise_le
+  }
+  AUDIT_EVENT {
+    identifiant id
+    texte action
+    texte type_ressource
+    texte reference_ressource
+    date_heure survenu_le
+    texte resultat
+    texte details_masques
+  }
+  PERSON ||--o| USER_ACCOUNT : possède
+  INSTITUTION ||--|{ DEPARTMENT : organise
+  USER_ACCOUNT ||--o{ ROLE_ASSIGNMENT : reçoit
+  ROLE ||--o{ ROLE_ASSIGNMENT : attribué
+  ROLE ||--o{ ROLE_PERMISSION : comprend
+  PERMISSION ||--o{ ROLE_PERMISSION : autorisée
+  USER_ACCOUNT ||--o{ LOGIN_SESSION : ouvre
+  USER_ACCOUNT ||--o{ PASSWORD_RESET : demande
+  USER_ACCOUNT o|--o{ AUDIT_EVENT : déclenche
+  DEPARTMENT o|--o{ ROLE_ASSIGNMENT : "portée éventuelle"

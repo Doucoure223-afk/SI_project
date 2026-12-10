@@ -1,0 +1,73 @@
+flowchart TB
+  IAM["Identité / autorisations / audit d'accès"]
+  REF["Organisation et référentiels"]
+  STUDENT["Dossiers étudiants / inscriptions"]
+  TEACHER["Dossiers enseignants / affectations"]
+  COURSE["Programmes / offres / évaluations"]
+  IMPORT["Import historique / provenance"]
+  GRADE["Campagnes / notes / révisions"]
+  RESULT["Délibération / résultats publiés"]
+  SCHEDULE["Planning / salles"]
+  REQUEST["Demandes / réclamations"]
+  DOC["Documents / archives"]
+  NOTIFY["Notifications"]
+  REPORT["Rapports"]
+  AUDIT["Audit"]
+  DB[("PostgreSQL")]
+  STORE[("Stockage documentaire")]
+
+  IAM --> REF
+  IAM --> STUDENT
+  IAM --> TEACHER
+  IAM --> COURSE
+  IAM --> IMPORT
+  IAM --> GRADE
+  IAM --> RESULT
+  IAM --> SCHEDULE
+  IAM --> REQUEST
+  IAM --> DOC
+  IAM --> AUDIT
+  REF --> STUDENT
+  REF --> COURSE
+  REF --> SCHEDULE
+  STUDENT --> COURSE
+  STUDENT --> GRADE
+  TEACHER --> COURSE
+  TEACHER --> SCHEDULE
+  COURSE --> GRADE
+  IMPORT --> STUDENT
+  IMPORT --> GRADE
+  GRADE --> RESULT
+  COURSE --> SCHEDULE
+  STUDENT --> REQUEST
+  RESULT --> DOC
+  REQUEST --> DOC
+  RESULT -. événement/outbox .-> NOTIFY
+  DOC -. événement/outbox .-> NOTIFY
+  REQUEST -. événement/outbox .-> NOTIFY
+  STUDENT -. actions sensibles .-> AUDIT
+  GRADE -. actions sensibles .-> AUDIT
+  RESULT -. actions sensibles .-> AUDIT
+  DOC -. actions sensibles .-> AUDIT
+  REQUEST -. actions sensibles .-> AUDIT
+  STUDENT --> REPORT
+  GRADE --> REPORT
+  RESULT --> REPORT
+  SCHEDULE --> REPORT
+  REF --> DB
+  STUDENT --> DB
+  COURSE --> DB
+  IMPORT --> DB
+  GRADE --> DB
+  RESULT --> DB
+  SCHEDULE --> DB
+  REQUEST --> DB
+  DOC --> DB
+  AUDIT --> DB
+  DOC --> STORE
+  IMPORT --> STORE
+  REQUEST --> STORE
+  REPORT --> DB
+
+  classDef infra fill:#f4f4f4,stroke:#555;
+  class DB,STORE infra;

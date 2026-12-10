@@ -1,0 +1,80 @@
+erDiagram
+  PERSON ||--o| STUDENT_PROFILE : "dossier étudiant"
+  PERSON ||--o| TEACHER_PROFILE : "dossier enseignant"
+  PERSON ||--o| USER_ACCOUNT : "compte"
+  INSTITUTION ||--|{ DEPARTMENT : organise
+  DEPARTMENT ||--o{ TRAINING_PROGRAM : porte
+  TRAINING_PROGRAM }o--|| DIPLOMA : prépare
+  TRAINING_PROGRAM ||--|{ PROGRAM_VERSION : versionne
+  PROGRAM_VERSION ||--o{ ACADEMIC_CLASS : "cadre"
+  PROGRAM_VERSION ||--|{ PROGRAM_PERIOD : "planifie les périodes"
+  ACADEMIC_YEAR ||--o{ ACADEMIC_CLASS : "définit la cohorte"
+  STUDENT_PROFILE ||--o{ ACADEMIC_ENROLLMENT : "s'inscrit annuellement"
+  ACADEMIC_ENROLLMENT ||--|{ ENROLLMENT_CLASS_ASSIGNMENT : "historise l'affectation"
+  ACADEMIC_CLASS ||--o{ ENROLLMENT_CLASS_ASSIGNMENT : accueille
+  ACADEMIC_ENROLLMENT ||--o{ COURSE_ENROLLMENT : "inscription pédagogique"
+  COURSE_OFFERING ||--o{ COURSE_ENROLLMENT : "reçoit les inscriptions"
+  PROGRAM_PERIOD ||--o{ PROGRAM_UNIT : contient
+  TEACHING_UNIT ||--o{ PROGRAM_UNIT : "est au programme"
+  TEACHING_UNIT ||--o{ UNIT_MODULE : regroupe
+  TEACHING_MODULE ||--o{ UNIT_MODULE : "compose l'UE"
+  COURSE_OFFERING }o--|| UNIT_MODULE : "porte sur le module du programme"
+  TEACHER_PROFILE ||--o{ TEACHING_ASSIGNMENT : reçoit
+  TEACHER_PROFILE ||--o{ TEACHER_DEPARTMENT_ASSIGNMENT : "affectation administrative"
+  TEACHER_PROFILE ||--o{ TEACHER_AVAILABILITY : "disponibilités"
+  DEPARTMENT ||--o{ TEACHER_DEPARTMENT_ASSIGNMENT : "accueille"
+  COURSE_OFFERING ||--o{ TEACHING_ASSIGNMENT : "est attribuée"
+  COURSE_OFFERING ||--o{ ASSESSMENT : évalue
+  COURSE_OFFERING ||--o{ GRADE_CAMPAIGN : ouvre
+  GRADE_CAMPAIGN ||--|{ CAMPAIGN_EVENT : historise
+  USER_ACCOUNT ||--o{ CAMPAIGN_EVENT : effectue
+  GRADE_CAMPAIGN ||--|{ CAMPAIGN_ASSESSMENT : couvre
+  ASSESSMENT ||--o{ CAMPAIGN_ASSESSMENT : "fait partie de"
+  GRADE_CAMPAIGN ||--o{ GRADE_SUBMISSION : reçoit
+  ASSESSMENT ||--o{ GRADE_ENTRY : produit
+  COURSE_ENROLLMENT ||--o{ GRADE_ENTRY : concerne
+  GRADE_ENTRY ||--|{ GRADE_REVISION : historise
+  GRADE_REVISION o|--o| GRADE_REVISION : "révision précédente"
+  GRADE_SUBMISSION ||--|{ GRADE_SUBMISSION_LINE : contient
+  GRADE_ENTRY ||--o{ GRADE_SUBMISSION_LINE : est_soumise
+  IMPORT_BATCH ||--o{ IMPORT_ROW : contient
+  STUDENT_PROFILE o|--o{ IMPORT_ROW : "apparie ou crée"
+  IMPORT_ROW o|--o| GRADE_REVISION : "provenance éventuelle"
+  ACADEMIC_ENROLLMENT ||--o{ ACADEMIC_RESULT : reçoit
+  ACADEMIC_PERIOD ||--o{ ACADEMIC_RESULT : période
+  ACADEMIC_RESULT ||--o{ RESULT_LINE : détaille
+  ACADEMIC_RESULT o|--o| ACADEMIC_RESULT : "version antérieure"
+  COURSE_ENROLLMENT ||--o{ RESULT_LINE : "résultat par cours"
+  ACADEMIC_CLASS ||--o{ DELIBERATION : "fait l'objet de"
+  DELIBERATION ||--o{ DELIBERATION_DECISION : enregistre
+  DELIBERATION ||--|{ DELIBERATION_PARTICIPANT : "participants enregistrés"
+  USER_ACCOUNT ||--o{ DELIBERATION_PARTICIPANT : participe
+  ACADEMIC_RESULT ||--o| DELIBERATION_DECISION : "décision associée"
+  ACADEMIC_YEAR ||--o{ ACADEMIC_PERIOD : comprend
+  ROOM ||--o{ CLASS_SESSION : accueille
+  COURSE_OFFERING ||--o{ CLASS_SESSION : planifie
+  CLASS_SESSION {
+    date_heure debut
+    date_heure fin
+    texte fuseau
+  }
+  CLASS_SESSION ||--o{ SESSION_TEACHER : encadre
+  TEACHER_PROFILE ||--o{ SESSION_TEACHER : intervient
+  STUDENT_PROFILE ||--o{ STUDENT_REQUEST : dépose
+  STUDENT_REQUEST ||--o{ REQUEST_EVENT : historise
+  USER_ACCOUNT ||--o{ REQUEST_EVENT : traite
+  STUDENT_REQUEST ||--o{ REQUEST_MESSAGE : échange
+  USER_ACCOUNT ||--o{ REQUEST_MESSAGE : rédige
+  STUDENT_REQUEST ||--o{ REQUEST_ATTACHMENT : joint
+  STORED_FILE ||--o{ REQUEST_ATTACHMENT : référence
+  PERSON ||--o{ OFFICIAL_DOCUMENT : "bénéficiaire ou demandeur"
+  STUDENT_REQUEST o|--o{ OFFICIAL_DOCUMENT : "source éventuelle"
+  OFFICIAL_DOCUMENT }o--|| STORED_FILE : "contenu protégé"
+  STUDENT_PROFILE ||--o{ STUDENT_DOCUMENT : conserve
+  STUDENT_DOCUMENT }o--|| STORED_FILE : référence
+  USER_ACCOUNT ||--o{ ROLE_ASSIGNMENT : reçoit
+  ROLE ||--o{ ROLE_ASSIGNMENT : "attribué par"
+  ROLE ||--o{ ROLE_PERMISSION : contient
+  PERMISSION ||--o{ ROLE_PERMISSION : "accordée par"
+  USER_ACCOUNT ||--o{ AUDIT_EVENT : déclenche
+  USER_ACCOUNT ||--o{ NOTIFICATION : reçoit

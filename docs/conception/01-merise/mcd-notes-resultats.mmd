@@ -1,0 +1,116 @@
+erDiagram
+  GRADE_CAMPAIGN {
+    identifiant id
+    texte statut
+    date_heure ouvre_le
+    date_heure echeance
+    date_heure ferme_le
+  }
+  CAMPAIGN_EVENT {
+    identifiant id
+    texte ancien_etat
+    texte nouvel_etat
+    texte motif
+    date_heure survenu_le
+    date_heure reouverture_jusqua
+  }
+  CAMPAIGN_ASSESSMENT {
+    identifiant id
+  }
+  ASSESSMENT {
+    identifiant id
+    texte libelle
+    texte type_evaluation
+    decimal ponderation
+    decimal note_maximale
+  }
+  GRADE_ENTRY {
+    identifiant id
+    date_heure cree_le
+    texte etat
+  }
+  GRADE_REVISION {
+    identifiant id
+    entier numero_version
+    decimal valeur
+    texte statut_verification
+    texte source_donnee
+    date_heure cree_le
+    texte motif
+    identifiant revision_precedente
+  }
+  GRADE_SUBMISSION {
+    identifiant id
+    date_heure soumise_le
+    texte statut
+  }
+  GRADE_SUBMISSION_LINE {
+    identifiant id
+  }
+  IMPORT_BATCH {
+    identifiant id
+    texte type_import
+    texte statut
+    date_heure cree_le
+  }
+  IMPORT_ROW {
+    identifiant id
+    entier numero_ligne
+    texte statut
+    texte anomalie
+  }
+  DELIBERATION {
+    identifiant id
+    texte reference
+    date_heure tenue_le
+    texte statut
+  }
+  DELIBERATION_DECISION {
+    identifiant id
+    texte code_decision
+    texte motif
+    date_heure enregistree_le
+  }
+  DELIBERATION_PARTICIPANT {
+    identifiant id
+    texte fonction
+    texte presence
+    date_heure enregistree_le
+  }
+  ACADEMIC_RESULT {
+    identifiant id
+    entier numero_version
+    decimal moyenne
+    texte statut
+    date_heure publie_le
+    identifiant resultat_precedent
+  }
+  RESULT_LINE {
+    identifiant id
+    decimal moyenne_module
+    decimal credits_obtenus
+  }
+  COURSE_OFFERING ||--o{ GRADE_CAMPAIGN : ouvre
+  GRADE_CAMPAIGN ||--|{ CAMPAIGN_EVENT : historise
+  USER_ACCOUNT ||--o{ CAMPAIGN_EVENT : effectue
+  GRADE_CAMPAIGN ||--|{ CAMPAIGN_ASSESSMENT : couvre
+  ASSESSMENT ||--o{ CAMPAIGN_ASSESSMENT : sélectionnée
+  ASSESSMENT ||--o{ GRADE_ENTRY : évalue
+  COURSE_ENROLLMENT ||--o{ GRADE_ENTRY : concerne
+  GRADE_ENTRY ||--|{ GRADE_REVISION : versionne
+  GRADE_REVISION o|--o| GRADE_REVISION : "révision précédente"
+  GRADE_SUBMISSION ||--|{ GRADE_SUBMISSION_LINE : contient
+  GRADE_ENTRY ||--o{ GRADE_SUBMISSION_LINE : "soumise dans"
+  GRADE_REVISION ||--o| GRADE_SUBMISSION_LINE : version_soumise
+  USER_ACCOUNT ||--o{ GRADE_SUBMISSION : soumet
+  IMPORT_BATCH ||--o{ IMPORT_ROW : contient
+  STUDENT_PROFILE o|--o{ IMPORT_ROW : apparie
+  IMPORT_ROW o|--o| GRADE_REVISION : provenance
+  DELIBERATION ||--o{ DELIBERATION_DECISION : consigne
+  DELIBERATION ||--|{ DELIBERATION_PARTICIPANT : compose
+  USER_ACCOUNT ||--o{ DELIBERATION_PARTICIPANT : participe
+  ACADEMIC_RESULT ||--o| DELIBERATION_DECISION : "décision associée"
+  ACADEMIC_RESULT o|--o| ACADEMIC_RESULT : "version antérieure"
+  ACADEMIC_ENROLLMENT ||--o{ ACADEMIC_RESULT : reçoit
+  ACADEMIC_RESULT ||--o{ RESULT_LINE : détaille
+  COURSE_ENROLLMENT ||--o{ RESULT_LINE : concerne

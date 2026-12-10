@@ -1,0 +1,145 @@
+@startuml
+hide empty members
+skinparam classAttributeIconSize 0
+
+class StudentRequest <<entity>> {
+  +id: UUID
+  +number: String
+  +type: RequestType
+  +status: RequestStatus
+  +submit(): void
+  +transition(to: RequestStatus, actorId: UUID, note: String): void
+}
+class RequestEvent <<entity>> {
+  +oldStatus: RequestStatus [0..1]
+  +newStatus: RequestStatus
+  +createdAt: Instant
+}
+class RequestMessage <<entity>> {
+  +body: String
+  +visibleToRequester: boolean
+  +sentAt: Instant
+}
+class StoredFile <<entity>> {
+  +id: UUID
+  +storageKey: String
+  +sha256: String
+  +scanStatus: ScanStatus
+}
+class OfficialDocument <<entity>> {
+  +id: UUID
+  +number: String
+  +status: DocumentStatus
+  +issue(actorId: UUID): void
+  +revoke(actorId: UUID, reason: String): void
+}
+class Room <<entity>> {
+  +id: UUID
+  +code: String
+  +capacity: int
+  +status: RoomStatus
+}
+class ClassSession <<entity>> {
+  +id: UUID
+  +startsAt: Instant
+  +endsAt: Instant
+  +timeZone: String
+  +status: SessionStatus
+}
+class SessionTeacher <<entity>> {
+  +duty: String
+}
+class TeacherAvailability <<entity>> {
+  +startsAt: Instant
+  +endsAt: Instant
+  +timeZone: String
+  +recurrenceRule: String [0..1]
+}
+class Notification <<entity>> {
+  +id: UUID
+  +channel: Channel
+  +status: DeliveryStatus
+}
+class RequestWorkflowService <<service>> {
+  +assign(requestId: UUID, serviceId: UUID): void
+  +transition(requestId: UUID, to: RequestStatus, actorId: UUID): void
+}
+class DocumentService <<service>> {
+  +prepare(requestId: UUID): DocumentDraft
+  +issue(documentId: UUID, actorId: UUID): void
+  +verify(publicToken: String): VerificationResult
+}
+class SchedulingService <<service>> {
+  +schedule(session: SessionDraft): void
+  +findAvailableRooms(on: LocalDate, from: LocalTime, to: LocalTime): List<RoomView>
+  +checkConflicts(session: SessionDraft): List<Conflict>
+}
+class DocumentDraft <<DTO>> {
+  +documentType: String
+  +beneficiaryId: UUID
+}
+class VerificationResult <<DTO>> {
+  +authentic: boolean
+  +status: String
+  +issuedAt: Instant
+}
+class Conflict <<value object>> {
+  +resourceType: String
+  +resourceId: UUID
+  +overlap: TimeInterval
+}
+enum RequestStatus {
+  DRAFT
+  SUBMITTED
+  WAITING
+  IN_PROGRESS
+  INFO_REQUIRED
+  APPROVED
+  REJECTED
+  COMPLETED
+  CANCELLED
+}
+enum DocumentStatus {
+  PREPARED
+  VERIFIED
+  APPROVED
+  ISSUED
+  REVOKED
+  EXPIRED
+}
+enum SessionStatus {
+  PLANNED
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+}
+enum ScanStatus {
+  PENDING
+  CLEAN
+  QUARANTINED
+  FAILED
+}
+
+StudentProfile "1" -- "0..*" StudentRequest
+StudentRequest "1" *-- "0..*" RequestEvent
+StudentRequest "1" *-- "0..*" RequestMessage
+RequestMessage "*" --> "1" UserAccount : auteur
+StudentRequest "1" -- "0..*" StoredFile : pièces via RequestAttachment
+Person "1" -- "0..*" OfficialDocument : bénéficiaire
+OfficialDocument "*" --> "1" StoredFile
+CourseOffering "1" -- "0..*" ClassSession
+ClassSession "*" --> "1" Room
+ClassSession "1" *-- "0..*" SessionTeacher
+SessionTeacher "*" --> "1" TeacherProfile
+TeacherProfile "1" *-- "0..*" TeacherAvailability
+UserAccount "1" -- "0..*" Notification
+RequestWorkflowService ..> StudentRequest
+DocumentService ..> OfficialDocument
+SchedulingService ..> ClassSession
+SchedulingService ..> Conflict
+note bottom of SchedulingService
+  Le service vérifie les conflits d'enseignant,
+  de salle et de classe sur des intervalles [début, fin).
+  L'API est protégée par autorisation de périmètre.
+end note
+@enduml

@@ -1,0 +1,39 @@
+@startuml
+left to right direction
+actor "Étudiant" as Student
+actor "Ancien étudiant" as Alumni
+actor "Service de notification" as Notify
+rectangle "Espace étudiant" {
+  usecase "S'authentifier" as Auth
+  usecase "Consulter profil et inscriptions" as Profile
+  usecase "Consulter résultats publiés" as Results
+  usecase "Télécharger bulletin/relevé autorisé" as Transcript
+  usecase "Consulter emploi du temps" as Schedule
+  usecase "Consulter annonces" as Announcements
+  usecase "Déposer demande" as Request
+  usecase "Déposer réclamation de note" as GradeAppeal
+  usecase "Suivre demande et lire réponse" as Track
+  usecase "Vérifier identité et périmètre" as Scope
+  usecase "Recevoir notification" as GetNotification
+}
+Student --> Auth
+Student --> Profile
+Student --> Results
+Student --> Transcript
+Student --> Schedule
+Student --> Announcements
+Student --> Request
+Student --> GradeAppeal
+Student --> Track
+Alumni --> Auth
+Alumni --> Transcript
+Alumni --> Track
+Notify --> GetNotification
+Profile ..> Scope : <<include>>
+Results ..> Scope : <<include>>
+Transcript ..> Scope : <<include>>
+Schedule ..> Scope : <<include>>
+Request ..> Scope : <<include>>
+GradeAppeal ..> Request : <<extend>>
+Track ..> Scope : <<include>>
+@enduml

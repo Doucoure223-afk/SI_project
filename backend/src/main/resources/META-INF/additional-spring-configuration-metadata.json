@@ -1,0 +1,26 @@
+{
+  "properties": [
+    {
+      "name": "app.security.require-https",
+      "type": "java.lang.Boolean",
+      "description": "Require HTTPS for incoming requests.",
+      "defaultValue": false
+    },
+    {
+      "name": "app.security.reject-demo-admin",
+      "type": "java.lang.Boolean",
+      "description": "Reject the default demonstration administrator credentials.",
+      "defaultValue": false
+    },
+    {
+      "name": "app.bootstrap.admin-password",
+      "type": "java.lang.String",
+      "description": "Initial administrator password used during production bootstrap."
+    },
+    {
+      "name": "app.cors.allowed-origin",
+      "type": "java.lang.String",
+      "description": "Allowed browser origin for cross-origin API requests."
+    }
+  ]
+}

@@ -1,0 +1,433 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import SkyLearnLayout from '../components/SkyLearnLayout.vue'
+import eniLogo from '../assets/eni-abt-logo.png'
+import {
+  clearApiCredentials,
+  setApiCredentials,
+  studentPortalApi,
+  type PublishedStudentResult,
+  type PortalNotification,
+  type StudentAnnouncement,
+  type StudentTimetableSession,
+  type StudentGradeAppeal,
+  type StudentRequest,
+  type StudentRequestReference,
+} from '../services/api'
+
+const login = ref('')
+const password = ref('')
+const connected = ref(false)
+const loading = ref(false)
+const refreshingResults = ref(false)
+const error = ref('')
+const message = ref('')
+const requests = ref<StudentRequest[]>([])
+const results = ref<PublishedStudentResult[]>([])
+const gradeAppeals = ref<StudentGradeAppeal[]>([])
+const announcements = ref<StudentAnnouncement[]>([])
+const timetable = ref<StudentTimetableSession[]>([])
+const notifications = ref<PortalNotification[]>([])
+const activeModule = ref<'requests' | 'announcements' | 'timetable' | 'notifications'>('requests')
+const studentModules = [
+  { key: 'requests', label: 'Mes demandes' },
+  { key: 'announcements', label: 'Annonces' },
+  { key: 'timetable', label: 'Emploi du temps' },
+  { key: 'notifications', label: 'Notifications' },
+] as const
+const requestTypes = ref<StudentRequestReference[]>([])
+const departments = ref<StudentRequestReference[]>([])
+const academicYears = ref<StudentRequestReference[]>([])
+const form = ref({ typeId: '', subject: '', description: '', departmentId: '', academicYearId: '' })
+const appealForms = ref<Record<string, { reason: string; file: File | null }>>({})
+
+async function connect() {
+  error.value = ''
+  message.value = ''
+  loading.value = true
+  setApiCredentials(login.value.trim(), password.value)
+  try {
+    const [references, studentRequests, publishedResults, studentAppeals, studentAnnouncements, studentTimetable, studentNotifications] = await Promise.all([
+      studentPortalApi.references(),
+      studentPortalApi.listRequests(),
+      studentPortalApi.publishedResults(),
+      studentPortalApi.gradeAppeals(),
+      studentPortalApi.announcements(),
+      studentPortalApi.timetable(),
+      studentPortalApi.notifications(),
+    ])
+    requestTypes.value = references.requestTypes
+    departments.value = references.departments
+    academicYears.value = references.academicYears
+    requests.value = studentRequests
+    results.value = publishedResults
+    gradeAppeals.value = studentAppeals
+    announcements.value = studentAnnouncements
+    timetable.value = studentTimetable
+    notifications.value = studentNotifications
+    form.value.typeId = references.requestTypes[0]?.id ?? ''
+    form.value.departmentId = references.departments[0]?.id ?? ''
+    form.value.academicYearId = references.academicYears[0]?.id ?? ''
+    connected.value = true
+    password.value = ''
+  } catch (reason) {
+    clearApiCredentials()
+    error.value = reason instanceof Error ? reason.message : 'Connexion impossible.'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function markNotificationRead(notification: PortalNotification) {
+  error.value = ''
+  try {
+    await studentPortalApi.markNotificationRead(notification.id)
+    notification.statut = 'LUE'
+    notification.date_lecture = new Date().toISOString()
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Marquage de la notification impossible.'
+  }
+}
+
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[character]!)
+}
+
+function downloadStatement() {
+  const rows = results.value.map((result) =>
+    `<tr><td>${escapeHtml(result.academic_year)} · ${escapeHtml(result.semester)}</td><td>${escapeHtml(result.code_ec)} · ${escapeHtml(result.module)}</td><td>${result.mcc.toFixed(2)}</td><td>${result.nef.toFixed(2)}</td><td>${result.moyenne.toFixed(2)}</td><td>${result.credits_obtenus}</td></tr>`,
+  ).join('')
+  const documentContent = `<!doctype html><html lang="fr"><meta charset="utf-8"><title>Relevé non officiel</title><style>body{font:14px Arial,sans-serif;margin:32px;color:#17212b}h1{font-size:22px}p{padding:10px;background:#fff3cd}table{border-collapse:collapse;width:100%}th,td{border:1px solid #999;padding:8px;text-align:left}th{background:#eee}</style><h1>Relevé de résultats — document non officiel</h1><p>Document informatif généré depuis les résultats publiés dans le portail. Ce document n’est ni signé ni certifié par l’ENI-ABT.</p><table><thead><tr><th>Année / semestre</th><th>Module</th><th>MCC /20</th><th>Examen /20</th><th>Moyenne /20</th><th>Crédits</th></tr></thead><tbody>${rows}</tbody></table></html>`
+  const url = URL.createObjectURL(new Blob([documentContent], { type: 'text/html;charset=utf-8' }))
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = 'releve-resultats-non-officiel.html'
+  anchor.click()
+  URL.revokeObjectURL(url)
+}
+
+function appealForm(resultId: string) {
+  appealForms.value[resultId] ??= { reason: '', file: null }
+  return appealForms.value[resultId]
+}
+
+function setAppealFile(resultId: string, event: Event) {
+  appealForm(resultId).file = (event.target as HTMLInputElement).files?.[0] ?? null
+}
+
+async function refreshResults() {
+  refreshingResults.value = true
+  error.value = ''
+  try {
+    ;[results.value, gradeAppeals.value] = await Promise.all([
+      studentPortalApi.publishedResults(),
+      studentPortalApi.gradeAppeals(),
+    ])
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Actualisation des résultats impossible.'
+  } finally {
+    refreshingResults.value = false
+  }
+}
+
+async function submitGradeAppeal(result: PublishedStudentResult) {
+  const appeal = appealForm(result.result_id)
+  error.value = ''
+  message.value = ''
+  try {
+    const response = await studentPortalApi.submitGradeAppeal(result.result_id, appeal.reason, appeal.file)
+    message.value = `Réclamation ${response.reference} transmise au chef de département.`
+    appeal.reason = ''
+    appeal.file = null
+    const fileInput = document.getElementById(`appeal-file-${result.result_id}`) as HTMLInputElement | null
+    if (fileInput) fileInput.value = ''
+    ;[gradeAppeals.value, results.value] = await Promise.all([
+      studentPortalApi.gradeAppeals(),
+      studentPortalApi.publishedResults(),
+    ])
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Envoi de la réclamation impossible.'
+  }
+}
+
+async function submitRequest() {
+  error.value = ''
+  message.value = ''
+  try {
+    const result = await studentPortalApi.createRequest(form.value)
+    message.value = `Demande ${result.reference} transmise.`
+    form.value.subject = ''
+    form.value.description = ''
+    requests.value = await studentPortalApi.listRequests()
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Envoi de la demande impossible.'
+  }
+}
+
+function disconnect() {
+  clearApiCredentials()
+  connected.value = false
+  password.value = ''
+  requests.value = []
+  results.value = []
+  gradeAppeals.value = []
+  announcements.value = []
+  timetable.value = []
+  notifications.value = []
+  activeModule.value = 'requests'
+  appealForms.value = {}
+  error.value = ''
+  message.value = ''
+}
+
+function statusLabel(status: string) {
+  const labels: Record<string, string> = {
+    SOUMISE: 'Soumise',
+    EN_COURS: 'En cours',
+    EN_ATTENTE: 'En attente',
+    ACCEPTEE: 'Acceptée',
+    REFUSEE: 'Refusée',
+    CLOTUREE: 'Clôturée',
+  }
+  return labels[status] ?? status
+}
+</script>
+
+<template>
+  <SkyLearnLayout
+    :show-navigation="connected"
+    role-label="Espace étudiant"
+    :user-label="connected ? login : 'EN'"
+    :user-subtitle="connected ? 'Mes demandes' : 'Connexion requise'"
+  >
+    <nav v-if="connected" style="--bs-breadcrumb-divider: '>'" aria-label="breadcrumb">
+      <ol class="breadcrumb">
+        <li class="breadcrumb-item"><RouterLink to="/">Accueil</RouterLink></li>
+        <li class="breadcrumb-item active" aria-current="page">Espace étudiant</li>
+      </ol>
+    </nav>
+
+    <div v-if="connected" class="d-flex justify-content-between align-items-center mb-3">
+      <h1 class="title-1 mb-0">Espace étudiant</h1>
+      <button v-if="connected" class="btn btn-outline-secondary btn-sm" type="button" @click="disconnect">
+        Se déconnecter
+      </button>
+    </div>
+    <nav v-if="connected" class="student-portal-nav mb-3" aria-label="Navigation étudiant">
+      <button
+        v-for="item in studentModules"
+        :key="item.key"
+        type="button"
+        class="btn btn-sm"
+        :class="activeModule === item.key ? 'btn-primary' : 'btn-outline-secondary'"
+        @click="activeModule = item.key"
+      >{{ item.label }}<span v-if="item.key === 'notifications' && notifications.some((notice) => notice.statut !== 'LUE')" class="ms-1">({{ notifications.filter((notice) => notice.statut !== 'LUE').length }})</span></button>
+    </nav>
+
+    <p v-if="error" class="alert alert-danger py-2" role="alert">{{ error }}</p>
+    <p v-if="message" class="alert alert-success py-2" role="status">{{ message }}</p>
+
+    <section v-if="!connected" class="sky-login-page">
+      <div class="col-md-5 col-lg-4 mx-auto">
+        <div class="login-brand">
+          <img class="login-logo" :src="eniLogo" alt="Logo officiel de l’ENI-ABT" />
+        </div>
+        <form class="card" @submit.prevent="connect">
+          <div class="form-title"><i class="fas fa-lock me-2" />Connexion étudiant</div>
+          <div class="card-body">
+            <p class="small text-muted">Utilisez les identifiants remis par l’administration.</p>
+            <label class="form-label" for="student-login">Identifiant</label>
+            <input id="student-login" v-model="login" class="form-control mb-3" autocomplete="username" required />
+            <label class="form-label" for="student-password">Mot de passe</label>
+            <input id="student-password" v-model="password" class="form-control mb-3" type="password" autocomplete="current-password" required />
+            <button class="btn btn-primary w-100" type="submit" :disabled="loading">
+              {{ loading ? 'Connexion…' : 'Se connecter' }}
+            </button>
+            <p class="small text-center mt-3 mb-0">
+              Vous êtes chef de département ?
+              <RouterLink to="/">Accéder à la connexion départementale</RouterLink>
+            </p>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section v-else-if="activeModule === 'requests'" class="row g-3">
+      <div class="col-lg-5">
+        <form class="sky-panel h-100" @submit.prevent="submitRequest">
+          <h2 class="h5">Déposer une demande</h2>
+          <label class="form-label" for="request-type">Type de demande</label>
+          <select id="request-type" v-model="form.typeId" class="form-select mb-3" required>
+            <option v-for="type in requestTypes" :key="type.id" :value="type.id">{{ type.label }}</option>
+          </select>
+          <label class="form-label" for="request-subject">Objet</label>
+          <input id="request-subject" v-model="form.subject" class="form-control mb-3" maxlength="200" required />
+          <label class="form-label" for="request-description">Description</label>
+          <textarea id="request-description" v-model="form.description" class="form-control mb-3" rows="4" maxlength="5000" />
+          <label class="form-label" for="request-department">Département destinataire</label>
+          <select id="request-department" v-model="form.departmentId" class="form-select mb-3" required>
+            <option v-for="department in departments" :key="department.id" :value="department.id">{{ department.label }}</option>
+          </select>
+          <label class="form-label" for="request-year">Année académique</label>
+          <select id="request-year" v-model="form.academicYearId" class="form-select mb-3" required>
+            <option v-for="year in academicYears" :key="year.id" :value="year.id">{{ year.label }}</option>
+          </select>
+          <button class="btn btn-primary" type="submit" :disabled="!requestTypes.length || !departments.length || !academicYears.length">
+            Envoyer la demande
+          </button>
+        </form>
+      </div>
+
+      <div class="col-lg-7">
+        <section class="sky-panel h-100">
+          <h2 class="h5">Historique de mes demandes</h2>
+          <div v-if="requests.length" class="table-responsive">
+            <table class="sky-table table table-sm align-middle">
+              <thead>
+                <tr>
+                  <th>Référence</th>
+                  <th>Type et objet</th>
+                  <th>Département</th>
+                  <th>Date</th>
+                  <th>Statut</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="request in requests" :key="request.id">
+                  <td>{{ request.reference }}</td>
+                  <td>{{ request.type }}<div class="small text-muted">{{ request.subject }}</div></td>
+                  <td>{{ request.department ?? '—' }}</td>
+                  <td>{{ new Date(request.createdAt).toLocaleDateString('fr-FR') }}</td>
+                  <td>{{ statusLabel(request.status) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-else class="text-muted mb-0">Aucune demande déposée pour le moment.</p>
+        </section>
+      </div>
+      <div class="col-12">
+        <section class="sky-panel">
+          <div class="d-flex justify-content-between align-items-center gap-2">
+            <h2 class="h5 mb-0">Mes résultats publiés</h2>
+            <div class="d-flex gap-2">
+              <button class="btn btn-sm btn-outline-secondary" type="button" :disabled="refreshingResults" @click="refreshResults">
+                {{ refreshingResults ? 'Actualisation…' : 'Actualiser' }}
+              </button>
+              <button class="btn btn-sm btn-outline-secondary" type="button" :disabled="!results.length" @click="downloadStatement">
+                Télécharger le relevé non officiel
+              </button>
+            </div>
+          </div>
+          <p class="small text-muted">Les notes apparaissent ici seulement après validation et publication par le chef de département. Le relevé téléchargeable est informatif et non officiel.</p>
+          <div v-if="results.length" class="table-responsive">
+            <table class="sky-table table table-sm align-middle">
+              <thead>
+                <tr><th>Semestre</th><th>Module</th><th>MCC</th><th>Examen</th><th>Finale /20</th><th>Coeff.</th><th>Crédits acquis</th><th>Réclamation</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="result in results" :key="result.result_id">
+                  <td>{{ result.academic_year }} · {{ result.semester }}</td>
+                  <td>{{ result.code_ec }} · {{ result.module }}</td>
+                  <td>{{ result.mcc.toFixed(2) }}</td>
+                  <td>{{ result.nef.toFixed(2) }}</td>
+                  <td>{{ result.moyenne.toFixed(2) }}</td>
+                  <td>{{ result.coefficient }}</td>
+                  <td>{{ result.credits_obtenus }}</td>
+                  <td>
+                    <form
+                      v-if="result.appeal_count === 0 && new Date(result.appeal_deadline).getTime() >= Date.now()"
+                      class="d-flex flex-column gap-1"
+                      @submit.prevent="submitGradeAppeal(result)"
+                    >
+                      <textarea
+                        v-model="appealForm(result.result_id).reason"
+                        class="form-control form-control-sm"
+                        rows="2"
+                        maxlength="2000"
+                        placeholder="Motif de la réclamation"
+                        required
+                      />
+                      <input
+                        :id="`appeal-file-${result.result_id}`"
+                        class="form-control form-control-sm"
+                        type="file"
+                        accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                        @change="setAppealFile(result.result_id, $event)"
+                      />
+                      <small class="text-muted">PDF/JPEG/PNG, 10 Mio maximum.</small>
+                      <button class="btn btn-sm btn-outline-primary" type="submit">Envoyer</button>
+                    </form>
+                    <span v-else-if="result.appeal_count > 0">Réclamation déposée</span>
+                    <span v-else class="text-muted">Délai expiré</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-else class="text-muted mb-0">Aucun résultat publié pour le moment.</p>
+        </section>
+      </div>
+      <div v-if="gradeAppeals.length" class="col-12">
+        <section class="sky-panel">
+          <h2 class="h5">Suivi de mes réclamations</h2>
+          <div class="table-responsive">
+            <table class="sky-table table table-sm">
+              <thead><tr><th>Référence</th><th>Module</th><th>Date</th><th>État</th><th>Réponse</th></tr></thead>
+              <tbody>
+                <tr v-for="appeal in gradeAppeals" :key="appeal.id">
+                  <td>{{ appeal.reference_unique }}</td>
+                  <td>{{ appeal.code_ec }} · {{ appeal.module }}</td>
+                  <td>{{ new Date(appeal.date_creation).toLocaleDateString('fr-FR') }}</td>
+                  <td>{{ appeal.statut }}</td>
+                  <td>{{ appeal.commentaire_decision ?? 'En attente de décision' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </section>
+
+        <section v-else-if="activeModule === 'announcements'" class="sky-panel">
+          <h2 class="h5">Annonces publiées</h2>
+          <article v-for="announcement in announcements" :key="announcement.id" class="student-announcement py-3 border-bottom">
+            <h3 class="h6 mb-1">{{ announcement.titre }}</h3>
+            <p class="mb-1" style="white-space: pre-wrap">{{ announcement.contenu }}</p>
+            <small class="text-muted">{{ announcement.departement ?? 'Annonce institutionnelle' }} · {{ new Date(announcement.date_publication).toLocaleString('fr-FR') }}</small>
+          </article>
+          <p v-if="!announcements.length" class="text-muted mb-0">Aucune annonce publiée actuellement.</p>
+        </section>
+
+        <section v-else-if="activeModule === 'timetable'" class="sky-panel">
+          <h2 class="h5">Emploi du temps confirmé</h2>
+          <p class="small text-muted">Seules les séances confirmées ou publiées sont affichées.</p>
+          <div v-if="timetable.length" class="table-responsive">
+            <table class="sky-table table table-sm align-middle">
+              <thead><tr><th>Date</th><th>Horaire</th><th>Cours</th><th>Promotion</th><th>Salle</th><th>État</th></tr></thead>
+              <tbody><tr v-for="session in timetable" :key="session.id">
+                <td>{{ new Date(`${session.date_seance}T00:00:00`).toLocaleDateString('fr-FR') }}</td>
+                <td>{{ session.heure_debut }}–{{ session.heure_fin }}</td>
+                <td>{{ session.code_ec }} · {{ session.cours }}</td>
+                <td>{{ session.promotion }}</td><td>{{ session.code_salle }} · {{ session.salle }}</td><td>{{ session.statut }}</td>
+              </tr></tbody>
+            </table>
+          </div>
+          <p v-else class="text-muted mb-0">Aucune séance confirmée ou publiée pour votre inscription active.</p>
+        </section>
+
+        <section v-else-if="activeModule === 'notifications'" class="sky-panel">
+          <h2 class="h5">Notifications du portail</h2>
+          <article v-for="notification in notifications" :key="notification.id" class="d-flex justify-content-between align-items-start gap-3 py-3 border-bottom">
+            <div>
+              <strong>{{ notification.titre_annonce ?? notification.contenu }}</strong>
+              <div class="small text-muted">{{ new Date(notification.date_creation).toLocaleString('fr-FR') }} · {{ notification.statut === 'LUE' ? 'Lue' : 'Non lue' }}</div>
+            </div>
+            <button v-if="notification.statut !== 'LUE'" class="btn btn-sm btn-outline-primary" type="button" @click="markNotificationRead(notification)">Marquer comme lue</button>
+          </article>
+          <p v-if="!notifications.length" class="text-muted mb-0">Aucune notification.</p>
+        </section>
+  </SkyLearnLayout>
+</template>

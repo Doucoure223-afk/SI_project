@@ -1,0 +1,152 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createRouter, createMemoryHistory } from 'vue-router'
+import DepartmentView from '../DepartmentView.vue'
+
+const fetchMock = vi.fn<typeof fetch>()
+const departmentId = 'dept-1'
+const baseProgramme = {
+  id: 'program-1', code: 'LIC-INFO', version: '2026.1', status: 'ACTIF',
+  filiere_id: 'field-1', classe_id: 'class-1', effective_from: '2026-10-01', effective_until: null,
+  filiere: 'Informatique', classe: 'Licence 2', course_units: 1,
+}
+const references = {
+  filieres: [{ id: 'field-1', code: 'INF', label: 'Informatique' }],
+  classes: [{ id: 'class-1', code: 'L2', label: 'Licence 2', cycle: 'Licence', niveau: 'L2' }],
+  availableTeachers: [{ id: 'teacher-1', code: 'ENS-001', nom: 'Diallo', prenoms: 'Moussa' }],
+  canManageDepartmentTeachers: true,
+  canActivatePrograms: false,
+  teachers: [{ id: 'teacher-1', code: 'ENS-001', nom: 'Diallo', prenoms: 'Moussa' }],
+  courseUnits: [{ id: 'unit-1', code: 'EC-INFO', label: 'Programmation' }],
+}
+
+function response(body: unknown, status = 200): Response {
+  return { ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) } as Response
+}
+
+function mountView() {
+  vi.stubGlobal('fetch', fetchMock)
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', name: 'home', component: DepartmentView },
+      { path: '/operations', name: 'operations', component: { template: '<div />' } },
+      { path: '/administration', name: 'administration', component: { template: '<div />' } },
+      { path: '/etudiant/demandes', name: 'student-requests', component: { template: '<div />' } },
+    ],
+  })
+  return mount(DepartmentView, { global: { plugins: [router] } })
+}
+
+function mockDepartmentApi() {
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input)
+    const method = init?.method ?? 'GET'
+    if (url.endsWith('/referentiel/departements')) return response([{ id: departmentId, code: 'INFO', libelle: 'Informatique', actif: true }])
+    if (url.endsWith(`/departements/${departmentId}/overview`)) return response({ department: { id: departmentId, code: 'INFO', label: 'Informatique' }, activePrograms: 1, validatedEnrollments: 24, activeTeachers: 1, courseUnits: 1 })
+    if (url.endsWith(`/departements/${departmentId}/programmes`) && method === 'POST') return response({ id: 'new-program', status: 'created' }, 201)
+    if (url.endsWith(`/departements/${departmentId}/programmes`)) return response([baseProgramme])
+    if (url.endsWith(`/departements/${departmentId}/references`)) return response(references)
+    if (url.endsWith(`/departements/${departmentId}/affectations`)) return response([])
+    return response({ message: 'Not found' }, 404)
+  })
+}
+
+async function signIn(wrapper: ReturnType<typeof mount>) {
+  await wrapper.get('input[autocomplete="username"]').setValue('chef')
+  await wrapper.get('input[autocomplete="current-password"]').setValue('test-password')
+  await wrapper.get('.sky-login-page form').trigger('submit')
+  await flushPromises()
+}
+
+describe('DepartmentView', () => {
+  afterEach(() => {
+    fetchMock.mockReset()
+    vi.unstubAllGlobals()
+  })
+
+  it('shows the institutional login and does not fetch private workspace data before sign-in', async () => {
+    mockDepartmentApi()
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Connexion')
+    expect(wrapper.find('input[autocomplete="username"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Mot de passe')
+    expect(wrapper.find('img[alt="Logo officiel de l’ENI-ABT"]').exists()).toBe(true)
+    expect(wrapper.find('#side-nav').exists()).toBe(false)
+    expect(wrapper.find('#top-navbar').exists()).toBe(false)
+    expect(wrapper.get('a[href="/etudiant/demandes"]').text()).toContain('connexion étudiant')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/referentiel/departements')
+  })
+
+  it('shows department modules in the sidebar and opens them after sign-in', async () => {
+    mockDepartmentApi()
+    const wrapper = mountView()
+    await flushPromises()
+    await signIn(wrapper)
+
+    expect(wrapper.find('#side-nav').exists()).toBe(true)
+    const campaignsLink = wrapper.findAll('#side-nav a').find((link) => link.text().includes('Campagnes de notes'))
+    expect(campaignsLink).toBeDefined()
+    await campaignsLink?.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Créer une campagne de notes')
+    expect(wrapper.find('#affectations').exists()).toBe(false)
+  })
+
+  it('loads aggregate dashboard and filters the programme catalogue', async () => {
+    mockDepartmentApi()
+    const wrapper = mountView()
+    await flushPromises()
+    await signIn(wrapper)
+
+    expect(wrapper.text()).toContain('24')
+    expect(wrapper.text()).toContain('LIC-INFO')
+    await wrapper.get('input.programme-search').setValue('Mécanique')
+    expect(wrapper.text()).toContain('Aucun programme trouvé')
+  })
+
+  it('shows teacher assignments separately from the dashboard', async () => {
+    mockDepartmentApi()
+    const wrapper = mountView()
+    await flushPromises()
+    await signIn(wrapper)
+
+    const assignmentsLink = wrapper.findAll('#side-nav a').find((link) => link.text().includes('Affectations pédagogiques'))
+    await assignmentsLink?.trigger('click')
+
+    expect(wrapper.get('h1').text()).toBe('Affectations pédagogiques')
+    expect(wrapper.text()).toContain('Affectations des enseignants')
+    expect(wrapper.text()).not.toContain('Inscriptions validées')
+    expect(wrapper.text()).not.toContain('Programmes du département')
+  })
+
+  it('submits new programmes as drafts and refreshes the departmental workspace', async () => {
+    mockDepartmentApi()
+    const wrapper = mountView()
+    await flushPromises()
+    await signIn(wrapper)
+    await wrapper.get('button.action-button').trigger('click')
+    const dialog = wrapper.get('[aria-labelledby="programme-dialog-title"]')
+    await dialog.get('input[placeholder="Ex. LIC-INF-L2"]').setValue('LIC-INFO-L3')
+    await dialog.get('input[placeholder="Ex. 2026.1"]').setValue('2026.2')
+    await dialog.get('label').trigger('click')
+    const programmeSelects = dialog.findAll('select')
+    const filiereSelect = programmeSelects.find((select) => select.text().includes('Choisir une filière'))
+    const classeSelect = programmeSelects.find((select) => select.text().includes('Choisir une classe'))
+    expect(filiereSelect).toBeDefined()
+    expect(classeSelect).toBeDefined()
+    await filiereSelect?.setValue('field-1')
+    await classeSelect?.setValue('class-1')
+    await dialog.get('form').trigger('submit')
+    await flushPromises()
+
+    const createCall = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith(`/departements/${departmentId}/programmes`) && init?.method === 'POST')
+    expect(createCall).toBeDefined()
+    expect(JSON.parse(String(createCall?.[1]?.body))).toMatchObject({ code: 'LIC-INFO-L3', version: '2026.2', status: 'BROUILLON', filiereId: 'field-1', classeId: 'class-1' })
+    expect(wrapper.text()).toContain('Programmes du département')
+  })
+})

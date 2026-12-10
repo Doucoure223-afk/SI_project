@@ -1,0 +1,83 @@
+erDiagram
+  TEACHER_PROFILE {
+    identifiant id
+    texte matricule_personnel
+    texte statut
+  }
+  TEACHING_UNIT {
+    identifiant id
+    texte code
+    texte nom
+    texte description
+  }
+  TEACHING_MODULE {
+    identifiant id
+    texte code
+    texte nom
+    decimal volume_horaire
+  }
+  PROGRAM_UNIT {
+    identifiant id
+    entier ordre
+    decimal credits
+    decimal coefficient
+  }
+  PROGRAM_PERIOD {
+    identifiant id
+    texte code
+    texte type_periode
+    entier ordre
+  }
+  UNIT_MODULE {
+    identifiant id
+    entier ordre
+    decimal credits
+    decimal coefficient
+  }
+  COURSE_OFFERING {
+    identifiant id
+    texte code
+    texte statut
+    decimal volume_horaire
+  }
+  CAMPAIGN_ASSESSMENT {
+    identifiant id
+  }
+  TEACHING_ASSIGNMENT {
+    identifiant id
+    texte fonction
+    date debut
+    date fin
+    texte statut
+  }
+  TEACHER_DEPARTMENT_ASSIGNMENT {
+    identifiant id
+    date debut
+    date fin
+    texte fonction
+    texte statut
+  }
+  ASSESSMENT {
+    identifiant id
+    texte libelle
+    texte type_evaluation
+    decimal ponderation
+    decimal note_maximale
+    date_heure prevue_le
+  }
+  TEACHER_PROFILE ||--o{ TEACHING_ASSIGNMENT : reçoit
+  TEACHER_PROFILE ||--o{ TEACHER_DEPARTMENT_ASSIGNMENT : reçoit
+  DEPARTMENT ||--o{ TEACHER_DEPARTMENT_ASSIGNMENT : "affectation départementale"
+  COURSE_OFFERING ||--o{ TEACHING_ASSIGNMENT : "affectation"
+  COURSE_OFFERING }o--|| UNIT_MODULE : "réalise un module de programme"
+  COURSE_OFFERING }o--|| PROGRAM_UNIT : "rattache l'UE au programme"
+  COURSE_OFFERING }o--|| ACADEMIC_CLASS : "pour classe"
+  COURSE_OFFERING }o--|| ACADEMIC_PERIOD : "pour période"
+  PROGRAM_VERSION ||--|{ PROGRAM_PERIOD : définit
+  PROGRAM_PERIOD ||--o{ PROGRAM_UNIT : "contient les UE"
+  TEACHING_UNIT ||--o{ PROGRAM_UNIT : référencée
+  TEACHING_UNIT ||--|{ UNIT_MODULE : comprend
+  TEACHING_MODULE ||--o{ UNIT_MODULE : référencé
+  COURSE_OFFERING ||--o{ ASSESSMENT : comprend
+  GRADE_CAMPAIGN ||--|{ CAMPAIGN_ASSESSMENT : couvre
+  ASSESSMENT ||--o{ CAMPAIGN_ASSESSMENT : sélectionnée

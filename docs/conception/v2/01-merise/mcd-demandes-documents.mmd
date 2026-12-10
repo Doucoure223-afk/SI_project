@@ -1,0 +1,80 @@
+erDiagram
+  STUDENT_REQUEST {
+    identifiant id
+    texte numero
+    texte type_demande
+    texte statut
+    texte description
+    date_heure cree_le
+    date_heure termine_le
+  }
+  REQUEST_EVENT {
+    identifiant id
+    texte ancien_statut
+    texte nouveau_statut
+    texte commentaire
+    date_heure cree_le
+  }
+  REQUEST_MESSAGE {
+    identifiant id
+    texte contenu
+    bool visible_demandeur
+    date_heure envoye_le
+  }
+  STORED_FILE {
+    identifiant id
+    texte cle_stockage
+    texte nom_original
+    texte type_mime
+    entier taille_octets
+    texte empreinte
+    texte statut_analyse
+  }
+  REQUEST_ATTACHMENT {
+    identifiant id
+    texte categorie
+  }
+  OFFICIAL_DOCUMENT {
+    identifiant id
+    texte numero
+    texte type_document
+    texte statut
+    date_heure emis_le
+    date_heure revoque_le
+    texte code_verification_hash
+  }
+  STUDENT_DOCUMENT {
+    identifiant id
+    texte categorie
+    date_heure depose_le
+    texte statut_verification
+  }
+  ANNOUNCEMENT {
+    identifiant id
+    texte titre
+    texte contenu
+    date_heure publie_le
+    date_heure expire_le
+  }
+  NOTIFICATION {
+    identifiant id
+    texte canal
+    texte statut
+    date_heure cree_le
+    date_heure livree_le
+  }
+  STUDENT_PROFILE ||--o{ STUDENT_REQUEST : dépose
+  STUDENT_REQUEST ||--o{ REQUEST_EVENT : historise
+  USER_ACCOUNT ||--o{ REQUEST_EVENT : traite
+  STUDENT_REQUEST ||--o{ REQUEST_MESSAGE : échange
+  USER_ACCOUNT ||--o{ REQUEST_MESSAGE : rédige
+  STUDENT_REQUEST ||--o{ REQUEST_ATTACHMENT : joint
+  STORED_FILE ||--o{ REQUEST_ATTACHMENT : référence
+  PERSON ||--o{ OFFICIAL_DOCUMENT : bénéficiaire
+  STUDENT_REQUEST o|--o{ OFFICIAL_DOCUMENT : "source éventuelle"
+  STORED_FILE ||--o{ OFFICIAL_DOCUMENT : contenu
+  USER_ACCOUNT ||--o{ OFFICIAL_DOCUMENT : valide_ou_emet
+  DEPARTMENT o|--o{ ANNOUNCEMENT : publie
+  USER_ACCOUNT ||--o{ NOTIFICATION : reçoit
+  STUDENT_PROFILE ||--o{ STUDENT_DOCUMENT : conserve
+  STUDENT_DOCUMENT }o--|| STORED_FILE : référence

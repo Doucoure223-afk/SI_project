@@ -1,0 +1,44 @@
+@startuml
+left to right direction
+actor "Chef de département" as Head
+actor "Enseignant" as Teacher
+rectangle "Gestion départementale" {
+  usecase "Gérer enseignants et affectations" as Assign
+  usecase "Gérer classes et offres de cours" as Classes
+  usecase "Ouvrir campagne de notes" as OpenCampaign
+  usecase "Fermer campagne" as CloseCampaign
+  usecase "Autoriser réouverture exceptionnelle" as Reopen
+  usecase "Vérifier et valider soumissions" as Validate
+  usecase "Préparer résultats pour délibération" as Prepare
+  usecase "Organiser emploi du temps" as Schedule
+  usecase "Affecter salle" as Room
+  usecase "Consulter demandes du département" as Requests
+  usecase "Produire rapports départementaux" as Reports
+  usecase "Vérifier périmètre départemental" as Scope
+  usecase "Justifier et tracer décision" as Audit
+}
+Head --> Assign
+Head --> Classes
+Head --> OpenCampaign
+Head --> CloseCampaign
+Head --> Reopen
+Head --> Validate
+Head --> Prepare
+Head --> Schedule
+Head --> Room
+Head --> Requests
+Head --> Reports
+Teacher --> Validate : retourne pour correction*
+OpenCampaign ..> Scope : <<include>>
+Reopen ..> Scope : <<include>>
+Reopen ..> Audit : <<include>>
+Validate ..> Scope : <<include>>
+Validate ..> Audit : <<include>>
+Schedule ..> Scope : <<include>>
+Room ..> Schedule : <<extend>>
+Prepare ..> Validate : <<include>>
+note bottom
+  * Retourner une soumission est une action autorisée selon délégation,
+  pas une validation finale implicite.
+end note
+@enduml

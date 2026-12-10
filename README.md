@@ -1,0 +1,94 @@
+# SI ENI-ABT
+
+Application institutionnelle en construction, indépendante du prototype
+historique conservé dans `SkyLearn/`.
+
+## Stack initial
+
+- Backend : Java 25, Spring Boot 4.2.0, Spring Security, Spring Data JPA,
+  Flyway, PostgreSQL, OpenAPI et Actuator.
+- Frontend : Vue 3, TypeScript, Vue Router, Pinia, Vitest, ESLint et Prettier.
+- Base de développement : PostgreSQL 18 dans Docker Compose.
+
+Les versions doivent être revalidées au début des déploiements et maintenues
+sur des versions supportées. PostgreSQL est la source de vérité; Redis ou
+d'autres services ne seront ajoutés qu'après mesure d'un besoin.
+
+Le tableau de bord Vue interroge l'API au démarrage. En l'absence de celle-ci,
+il conserve un affichage de secours explicitement signalé.
+
+## État de l'implémentation
+
+Les migrations Flyway couvrent les domaines du dictionnaire V3 : référentiel,
+maquettes, acteurs et habilitations, salles et planning, évaluations, imports,
+campagnes, demandes et communication. Une migration de démonstration permet de
+démarrer immédiatement un parcours tableau de bord / agenda.
+
+API actuellement exposée (documentation interactive :
+`http://localhost:8080/swagger-ui.html`) :
+
+- `GET /api/dashboard`
+- `GET /api/agenda`
+- `GET /api/etudiants`
+- `GET /api/referentiel/departements`
+- `GET /api/referentiel/programmes`
+
+Le module Scolarité (`/api/departements/{departmentId}/scolarite`) gère les
+dossiers, inscriptions annuelles en brouillon, validation avec inscription
+automatique aux cours du programme, groupes et transferts historisés. Le portail
+enseignant est accessible sur `/enseignant` : les comptes sont liés à une fiche
+enseignant, les chefs conservent un seul compte avec leurs rôles enseignant et
+département, et les API `/api/enseignants/me/**` limitent les cours, séances et
+notes à ses affectations. Les notes sont sur 20; devoirs multiples et TP sont
+moyennés par type, puis la note de classe et l’examen suivent la formule validée
+par l’établissement. Les soumissions sont versionnées, vérifiées par le chef et
+les corrections temporaires sont datées, fermables et auditées.
+
+L'espace d'administration (`/administration`) permet de provisionner un compte
+étudiant et de réinitialiser son mot de passe sans exposer le secret. Ces actions
+sont auditées; les mots de passe sont hachés. Il permet aussi de provisionner les
+comptes enseignants actifs.
+
+Les workflows de notes et de demandes sont rattachés au périmètre départemental
+via `/api/departements/{departmentId}/...`. Les anciennes routes globales
+`/api/workflows/**` sont volontairement refusées : leur import/calcul pouvait
+écraser des données ou contourner les campagnes et la validation.
+
+Le compte `admin` / `change-me` installé par la migration est réservé au
+développement local. Pour le profil `production`, définir `BOOTSTRAP_ADMIN_PASSWORD`
+(secret aléatoire d’au moins 12 caractères) au premier démarrage : l’application
+remplace alors le mot de passe de démonstration par un hash. Le profil échoue si
+le compte conserve un secret en clair. Définir aussi `APP_CORS_ALLOWED_ORIGIN`
+pour l’origine HTTPS de l’interface et publier l’API uniquement derrière un
+reverse proxy TLS de confiance; `server.forward-headers-strategy=framework` et
+la règle Spring Security imposent HTTPS. La documentation OpenAPI détaillée est
+désactivée dans ce profil.
+
+## Préparer l'environnement local
+
+Prérequis : JDK 25, Node.js 24 ou plus récent, npm et Docker Desktop démarré.
+
+1. Copier `.env.example` vers `.env`, puis définir un mot de passe local.
+2. Démarrer PostgreSQL :
+
+   ```powershell
+   docker compose up -d postgres
+   ```
+
+3. Installer les dépendances frontend et démarrer Vue :
+
+   ```powershell
+   Set-Location frontend
+   npm install
+   npm run dev
+   ```
+
+4. Construire l'API Java :
+
+   ```powershell
+   Set-Location backend
+   .\mvnw.cmd -DskipTests package
+   ```
+
+Les tests Spring Boot utilisent Testcontainers et nécessitent Docker. Ne pas
+utiliser de données personnelles réelles avant autorisation de l'ENI-ABT.

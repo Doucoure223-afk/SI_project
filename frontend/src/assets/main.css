@@ -1,0 +1,6 @@
+@import './base.css';
+@import './skylearn-theme.css';
+
+#app {
+  min-height: 100vh;
+}

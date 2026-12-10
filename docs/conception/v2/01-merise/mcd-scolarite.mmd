@@ -1,0 +1,101 @@
+erDiagram
+  PERSON ||--o| STUDENT_PROFILE : "dossier permanent"
+  STUDENT_PROFILE {
+    identifiant id
+    texte matricule
+    texte statut
+    date entree_etablissement
+    date sortie_etablissement
+  }
+  ACADEMIC_YEAR {
+    identifiant id
+    texte code
+    date debut
+    date fin
+    texte statut
+  }
+  ACADEMIC_PERIOD {
+    identifiant id
+    texte code
+    texte type_periode
+    date debut
+    date fin
+  }
+  TRAINING_PROGRAM {
+    identifiant id
+    texte code
+    texte nom
+  }
+  PROGRAM_VERSION {
+    identifiant id
+    texte numero_version
+    date effet_debut
+    date effet_fin
+    texte statut
+  }
+  PROGRAM_PERIOD {
+    identifiant id
+    texte code
+    texte type_periode
+    entier ordre
+  }
+  DIPLOMA {
+    identifiant id
+    texte code
+    texte libelle
+  }
+  STUDY_LEVEL {
+    identifiant id
+    texte code
+    texte libelle
+    entier ordre
+  }
+  ACADEMIC_CLASS {
+    identifiant id
+    texte code
+    texte libelle
+    texte statut
+  }
+  TEACHING_GROUP {
+    identifiant id
+    texte code
+    texte libelle
+  }
+  ACADEMIC_ENROLLMENT {
+    identifiant id
+    date date_inscription
+    texte statut
+    texte reference_administrative
+  }
+  ENROLLMENT_CLASS_ASSIGNMENT {
+    identifiant id
+    date debut_validite
+    date fin_validite
+    texte motif
+  }
+  GROUP_PLACEMENT {
+    identifiant id
+    date debut_validite
+    date fin_validite
+  }
+  COURSE_ENROLLMENT {
+    identifiant id
+    date date_inscription
+    texte statut
+  }
+  STUDENT_PROFILE ||--o{ ACADEMIC_ENROLLMENT : effectue
+  ACADEMIC_YEAR ||--o{ ACADEMIC_ENROLLMENT : "concerne"
+  TRAINING_PROGRAM ||--|{ PROGRAM_VERSION : possède
+  TRAINING_PROGRAM }o--|| DIPLOMA : prépare
+  PROGRAM_VERSION }o--|| STUDY_LEVEL : "niveau de sortie"
+  PROGRAM_VERSION ||--o{ ACADEMIC_CLASS : organise
+  ACADEMIC_YEAR ||--o{ ACADEMIC_CLASS : "cohorte"
+  PROGRAM_VERSION ||--|{ PROGRAM_PERIOD : planifie
+  ACADEMIC_YEAR ||--|{ ACADEMIC_PERIOD : comprend
+  ACADEMIC_CLASS ||--o{ TEACHING_GROUP : subdivise
+  ACADEMIC_ENROLLMENT ||--o{ COURSE_ENROLLMENT : donne_lieu
+  ACADEMIC_ENROLLMENT ||--|{ ENROLLMENT_CLASS_ASSIGNMENT : "historise l'affectation"
+  ACADEMIC_CLASS ||--o{ ENROLLMENT_CLASS_ASSIGNMENT : reçoit
+  ENROLLMENT_CLASS_ASSIGNMENT ||--o{ GROUP_PLACEMENT : précise
+  TEACHING_GROUP ||--o{ GROUP_PLACEMENT : "groupe historique"
+  COURSE_ENROLLMENT }o--|| COURSE_OFFERING : "inscrit à"

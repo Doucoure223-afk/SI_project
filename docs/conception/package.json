@@ -1,0 +1,18 @@
+{
+  "name": "eni-abt-conception-rendering",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Outils locaux de rendu des diagrammes de conception ENI-ABT",
+  "scripts": {
+    "install:plantuml": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-plantuml.ps1",
+    "render:mermaid": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/render-mermaid.ps1",
+    "render:plantuml": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/render-plantuml.ps1",
+    "render": "npm run render:mermaid && npm run render:plantuml"
+  },
+  "devDependencies": {
+    "@mermaid-js/mermaid-cli": "12.2.0"
+  },
+  "allowScripts": {
+    "puppeteer@25.18.1": true
+  }
+}

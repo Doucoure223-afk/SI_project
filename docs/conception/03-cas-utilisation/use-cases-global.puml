@@ -1,0 +1,97 @@
+@startuml
+left to right direction
+actor "Visiteur" as Visitor
+actor "Utilisateur authentifié" as User
+actor "Étudiant" as Student
+actor "Ancien étudiant" as Alumni
+actor "Enseignant" as Teacher
+actor "Chef de département" as Head
+actor "Directeur des études" as Studies
+actor "Direction générale" as Direction
+actor "Secrétariat général" as Secretary
+actor "Administrateur fonctionnel" as FunctionalAdmin
+actor "Administrateur technique" as TechnicalAdmin
+actor "Membre du jury" as Jury
+actor "Service de notification" as NotifyProvider
+
+User <|-- Student
+User <|-- Alumni
+User <|-- Teacher
+User <|-- Head
+User <|-- Studies
+User <|-- Direction
+User <|-- Secretary
+User <|-- FunctionalAdmin
+User <|-- TechnicalAdmin
+User <|-- Jury
+
+rectangle "SI institutionnel ENI-ABT" {
+  usecase "S'authentifier" as UCAuth
+  usecase "Consulter son espace autorisé" as UCWorkspace
+  usecase "Contrôler permission et périmètre" as UCAuthorize
+  usecase "Gérer dossier et inscriptions" as UCEnrollment
+  usecase "Gérer référentiels" as UCReferential
+  usecase "Importer données historiques" as UCImport
+  usecase "Gérer affectations pédagogiques" as UCAssign
+  usecase "Saisir et soumettre notes" as UCGrades
+  usecase "Valider les notes" as UCValidate
+  usecase "Délibérer et approuver résultats" as UCDeliberate
+  usecase "Publier résultats" as UCPublish
+  usecase "Gérer emplois du temps" as UCTimetable
+  usecase "Déposer et suivre une demande" as UCRequest
+  usecase "Traiter demandes et réclamations" as UCProcessRequest
+  usecase "Émettre et vérifier documents" as UCDocument
+  usecase "Consulter résultats publiés" as UCResult
+  usecase "Consulter horaires et annonces" as UCInfo
+  usecase "Consulter informations publiques" as UCPublic
+  usecase "Gérer comptes, rôles et permissions" as UCAccessAdmin
+  usecase "Consulter rapports autorisés" as UCReports
+  usecase "Journaliser action sensible" as UCAudit
+  usecase "Envoyer notification" as UCNotify
+}
+
+User --> UCAuth
+User --> UCWorkspace
+Student --> UCEnrollment
+Student --> UCRequest
+Student --> UCResult
+Student --> UCInfo
+Alumni --> UCDocument
+Alumni --> UCResult
+Teacher --> UCGrades
+Teacher --> UCTimetable
+Head --> UCAssign
+Head --> UCValidate
+Head --> UCTimetable
+Head --> UCReports
+Studies --> UCReports
+Studies --> UCDeliberate
+Direction --> UCReports
+Secretary --> UCProcessRequest
+Secretary --> UCDocument
+FunctionalAdmin --> UCReferential
+FunctionalAdmin --> UCAccessAdmin
+FunctionalAdmin --> UCImport
+TechnicalAdmin --> UCAudit
+Jury --> UCDeliberate
+Visitor --> UCPublic
+NotifyProvider --> UCNotify
+
+UCWorkspace ..> UCAuthorize : <<include>>
+UCEnrollment ..> UCAuthorize : <<include>>
+UCImport ..> UCAuthorize : <<include>>
+UCAssign ..> UCAuthorize : <<include>>
+UCGrades ..> UCAuthorize : <<include>>
+UCValidate ..> UCAuthorize : <<include>>
+UCDeliberate ..> UCAuthorize : <<include>>
+UCPublish ..> UCAuthorize : <<include>>
+UCRequest ..> UCAuthorize : <<include>>
+UCProcessRequest ..> UCAuthorize : <<include>>
+UCDocument ..> UCAuthorize : <<include>>
+UCGrades ..> UCAudit : <<include>>
+UCValidate ..> UCAudit : <<include>>
+UCDeliberate ..> UCAudit : <<include>>
+UCPublish ..> UCAudit : <<include>>
+UCDocument ..> UCAudit : <<include>>
+UCNotify ..> UCProcessRequest : <<extend>>
+@enduml

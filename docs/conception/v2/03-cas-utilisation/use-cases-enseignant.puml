@@ -1,0 +1,28 @@
+@startuml
+left to right direction
+actor "Enseignant" as Teacher
+actor "Chef de département" as Head
+rectangle "Espace enseignant" {
+  usecase "S'authentifier" as Auth
+  usecase "Consulter cours affectés" as Courses
+  usecase "Consulter emploi du temps" as Schedule
+  usecase "Saisir/modifier brouillon de notes" as Draft
+  usecase "Soumettre notes" as Submit
+  usecase "Consulter statut de campagne" as Campaign
+  usecase "Consulter retour du vérificateur" as Feedback
+  usecase "Vérifier affectation et campagne ouverte" as Check
+  usecase "Journaliser soumission" as Audit
+}
+Teacher --> Auth
+Teacher --> Courses
+Teacher --> Schedule
+Teacher --> Draft
+Teacher --> Submit
+Teacher --> Feedback
+Head --> Campaign
+Draft ..> Check : <<include>>
+Submit ..> Check : <<include>>
+Submit ..> Audit : <<include>>
+Draft ..> Campaign : <<include>>
+Submit ..> Draft : <<include>>
+@enduml

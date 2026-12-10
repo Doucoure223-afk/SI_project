@@ -1,0 +1,24 @@
+flowchart TB
+  subgraph Presentation["1. Présentation — Vue 3 / TypeScript"]
+    Web["Portail web responsive\nVues par profil"]
+    FutureMobile["Application mobile ultérieure"]
+  end
+  subgraph Business["2. Logique métier — Java / Spring Boot"]
+    Rest["API REST / DTO / validation de requête"]
+    Security["Spring Security + autorisation de périmètre"]
+    App["Services applicatifs / transactions"]
+    Domain["Domaines métier + règles"]
+    Adapter["Repositories / adaptateurs"]
+  end
+  subgraph Persistence["3. Données — PostgreSQL + stockage documentaire"]
+    Db[("PostgreSQL\nIntégrité, transactions, migrations")]
+    Blob[("Fichiers protégés\nstockage séparé")]
+  end
+  Web -->|HTTPS JSON| Rest
+  FutureMobile -. "même API et règles" .-> Rest
+  Rest --> Security --> App --> Domain --> Adapter
+  Adapter --> Db
+  Adapter --> Blob
+  Db -->|métadonnées, références, empreintes| Adapter
+  Note["Frontière : aucune règle métier de sécurité ou de calcul ne dépend du client."]
+  Rest -.-> Note

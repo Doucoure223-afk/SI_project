@@ -1,0 +1,378 @@
+<script setup lang="ts">
+import { computed, reactive, ref } from 'vue'
+import SkyLearnLayout from '../components/SkyLearnLayout.vue'
+import {
+  clearApiCredentials,
+  setApiCredentials,
+  teacherPortalApi,
+  type TeacherCourse,
+  type TeacherEvaluation,
+  type TeacherGradeRow,
+  type TeacherProfile,
+  type TeacherScheduleItem,
+} from '../services/api'
+
+type GradeDraft = {
+  score: number | null
+  absenceStatus: 'AUCUNE' | 'JUSTIFIEE' | 'NON_JUSTIFIEE'
+  reason: string
+  replacementForEvaluationId: string
+}
+
+const login = ref('')
+const password = ref('')
+const authenticated = ref(false)
+const loading = ref(false)
+const saving = ref(false)
+const error = ref('')
+const notice = ref('')
+const profile = ref<TeacherProfile | null>(null)
+const courses = ref<TeacherCourse[]>([])
+const evaluations = ref<TeacherEvaluation[]>([])
+const schedule = ref<TeacherScheduleItem[]>([])
+const submissions = ref<Record<string, unknown>[]>([])
+const selectedEvaluationId = ref('')
+const gradeRows = ref<TeacherGradeRow[]>([])
+const gradeDrafts = reactive<Record<string, GradeDraft>>({})
+const view = ref<'cours' | 'planning' | 'notes'>('cours')
+
+const selectedEvaluation = computed(() =>
+  evaluations.value.find((evaluation) => evaluation.id === selectedEvaluationId.value) ?? null,
+)
+const replacementOptions = computed(() => evaluations.value.filter((evaluation) =>
+  evaluation.id !== selectedEvaluationId.value
+  && evaluation.session !== 'EXCEPTIONNELLE'
+  && evaluation.course_code === selectedEvaluation.value?.course_code
+  && evaluation.categorie === selectedEvaluation.value?.categorie,
+))
+
+async function loadWorkspace() {
+  loading.value = true
+  error.value = ''
+  try {
+    const [nextProfile, nextCourses, nextEvaluations, nextSchedule, nextSubmissions] = await Promise.all([
+      teacherPortalApi.profile(),
+      teacherPortalApi.courses(),
+      teacherPortalApi.evaluations(),
+      teacherPortalApi.schedule(),
+      teacherPortalApi.submissions(),
+    ])
+    profile.value = nextProfile
+    courses.value = nextCourses
+    evaluations.value = nextEvaluations
+    schedule.value = nextSchedule
+    submissions.value = nextSubmissions
+    authenticated.value = true
+  } catch (reason) {
+    authenticated.value = false
+    profile.value = null
+    error.value = reason instanceof Error ? reason.message : 'Accès enseignant indisponible.'
+    clearApiCredentials()
+  } finally {
+    loading.value = false
+  }
+}
+
+async function connect() {
+  setApiCredentials(login.value.trim(), password.value)
+  await loadWorkspace()
+}
+
+async function selectEvaluation(evaluationId: string) {
+  selectedEvaluationId.value = evaluationId
+  gradeRows.value = []
+  for (const key of Object.keys(gradeDrafts)) delete gradeDrafts[key]
+  if (!evaluationId) return
+  try {
+    gradeRows.value = await teacherPortalApi.grades(evaluationId)
+    for (const row of gradeRows.value) {
+      gradeDrafts[row.inscription_ec_id] = {
+        score: row.score,
+        absenceStatus: row.absence_status as GradeDraft['absenceStatus'],
+        reason: row.absence_reason ?? '',
+        replacementForEvaluationId: '',
+      }
+    }
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Chargement des notes impossible.'
+  }
+}
+
+function handleAbsenceChange(row: TeacherGradeRow) {
+  const draft = gradeDrafts[row.inscription_ec_id]
+  if (!draft) return
+  if (draft.absenceStatus === 'NON_JUSTIFIEE') {
+    draft.score = 0
+    draft.reason ||= 'Absence non justifiée'
+  } else if (draft.absenceStatus === 'JUSTIFIEE') {
+    draft.score = null
+  } else {
+    draft.reason = ''
+  }
+}
+
+function preparedGrades() {
+  return gradeRows.value
+    .map((row) => ({ row, draft: gradeDrafts[row.inscription_ec_id] }))
+    .filter((entry): entry is { row: TeacherGradeRow; draft: GradeDraft } =>
+      entry.draft != null && (entry.draft.score != null || entry.draft.absenceStatus !== 'AUCUNE'),
+    )
+    .map(({ row, draft }) => ({
+      inscriptionEcId: row.inscription_ec_id,
+      score: draft.score,
+      absenceStatus: draft.absenceStatus,
+      reason: draft.reason,
+      replacementForEvaluationId: draft.replacementForEvaluationId || null,
+    }))
+}
+
+function gradeDraft(row: TeacherGradeRow): GradeDraft {
+  return gradeDrafts[row.inscription_ec_id] ??= {
+    score: null,
+    absenceStatus: 'AUCUNE',
+    reason: '',
+    replacementForEvaluationId: '',
+  }
+}
+
+async function saveGrades() {
+  const grades = preparedGrades()
+  if (!grades.length) {
+    error.value = 'Saisissez au moins une note ou déclarez une absence.'
+    return false
+  }
+  saving.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const result = await teacherPortalApi.saveGrades(selectedEvaluationId.value, grades)
+    notice.value = `${result.saved} note(s) enregistrée(s) en brouillon.`
+    await selectEvaluation(selectedEvaluationId.value)
+    return true
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Enregistrement des notes impossible.'
+    return false
+  } finally {
+    saving.value = false
+  }
+}
+
+async function submitGrades() {
+  if (!await saveGrades()) return
+  saving.value = true
+  try {
+    const result = await teacherPortalApi.submitGrades(selectedEvaluationId.value)
+    notice.value = `${result.lines} note(s) soumise(s) au chef de département. Vous pouvez soumettre de nouvelles valeurs tant que l’accès reste ouvert.`
+    submissions.value = await teacherPortalApi.submissions()
+    await selectEvaluation(selectedEvaluationId.value)
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Soumission impossible.'
+  } finally {
+    saving.value = false
+  }
+}
+
+function formatDateTime(value: string) {
+  return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
+}
+
+</script>
+
+<template>
+  <SkyLearnLayout
+    role-label="Enseignant"
+    :user-label="profile?.login ?? 'EN'"
+    :user-subtitle="profile ? `${profile.prenoms} ${profile.nom}` : 'Connexion requise'"
+    search-placeholder="Rechercher dans mon espace"
+    :show-navigation="authenticated"
+  >
+    <template #navigation="{ closeSidebar }">
+      <li :class="{ active: view === 'cours' }">
+        <a href="#teacher-courses" @click.prevent="view = 'cours'; closeSidebar()">Mes cours et évaluations</a>
+      </li>
+      <li :class="{ active: view === 'planning' }">
+        <a href="#teacher-schedule" @click.prevent="view = 'planning'; closeSidebar()">Emploi du temps</a>
+      </li>
+      <li :class="{ active: view === 'notes' }">
+        <a href="#teacher-grades" @click.prevent="view = 'notes'; closeSidebar()">Notes et soumissions</a>
+      </li>
+      <li><RouterLink to="/">Espace départemental</RouterLink></li>
+    </template>
+    <nav aria-label="Fil d’Ariane">
+      <ol class="breadcrumb">
+        <li class="breadcrumb-item"><RouterLink to="/">Accueil</RouterLink></li>
+        <li class="breadcrumb-item active" aria-current="page">Espace enseignant</li>
+      </ol>
+    </nav>
+
+    <section v-if="!authenticated" class="sky-login-page">
+      <div class="col-md-5 col-lg-4 mx-auto">
+        <div class="card">
+          <div class="form-title"><i class="fas fa-chalkboard-teacher me-2" />Espace enseignant</div>
+          <div class="card-body">
+            <p class="text-muted small">Connectez-vous avec le compte lié à votre fiche enseignant.</p>
+            <p v-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
+            <form @submit.prevent="connect">
+              <div class="mb-3">
+                <label class="form-label" for="teacher-login">Identifiant</label>
+                <input id="teacher-login" v-model="login" class="form-control" autocomplete="username" required />
+              </div>
+              <div class="mb-3">
+                <label class="form-label" for="teacher-password">Mot de passe</label>
+                <input id="teacher-password" v-model="password" class="form-control" type="password" autocomplete="current-password" required />
+              </div>
+              <button class="btn btn-primary w-100" type="submit" :disabled="loading">
+                {{ loading ? 'Vérification…' : 'Accéder à mon espace' }}
+              </button>
+            </form>
+            <p class="small text-center mt-3 mb-0">
+              <RouterLink to="/">Connexion départementale</RouterLink>
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <template v-else>
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <div>
+          <p class="eyebrow mb-1">Espace enseignant</p>
+          <h1 class="title-1 mb-0">Bonjour {{ profile?.prenoms }} {{ profile?.nom }}</h1>
+          <p class="small text-muted mb-0">{{ profile?.code }} · cours, emploi du temps et notes</p>
+        </div>
+        <button class="btn btn-outline-secondary btn-sm" type="button" :disabled="loading" @click="loadWorkspace">Actualiser</button>
+      </div>
+
+      <p v-if="error" class="alert alert-danger py-2" role="alert">{{ error }}</p>
+      <p v-if="notice" class="alert alert-success py-2" role="status">{{ notice }}</p>
+
+      <nav class="nav nav-tabs mb-3" aria-label="Modules enseignant">
+        <button class="nav-link" :class="{ active: view === 'cours' }" type="button" @click="view = 'cours'">Mes cours</button>
+        <button class="nav-link" :class="{ active: view === 'planning' }" type="button" @click="view = 'planning'">Emploi du temps</button>
+        <button class="nav-link" :class="{ active: view === 'notes' }" type="button" @click="view = 'notes'">Notes et soumissions</button>
+      </nav>
+
+      <section v-if="view === 'cours'" id="teacher-courses" class="sky-panel">
+        <h2 class="h5">Mes affectations actives</h2>
+        <div class="table-responsive">
+          <table class="sky-table table table-sm">
+            <thead><tr><th>Cours</th><th>Classe / programme</th><th>Département</th><th>Rôle</th><th>Étudiants inscrits</th></tr></thead>
+            <tbody>
+              <tr v-for="course in courses" :key="course.assignment_id">
+                <td>{{ course.course_code }} · {{ course.course_label }}</td>
+                <td>{{ course.class_code }} · {{ course.class_label }} / {{ course.program_code }}</td>
+                <td>{{ course.department_label }}</td>
+                <td>{{ course.duty }}</td>
+                <td>{{ course.enrolled_students }}</td>
+              </tr>
+              <tr v-if="!courses.length"><td colspan="5" class="text-center text-muted">Aucune affectation active.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h2 class="h5 mt-4">Évaluations</h2>
+        <div class="table-responsive">
+          <table class="sky-table table table-sm">
+            <thead><tr><th>Cours</th><th>Évaluation</th><th>Type</th><th>Date</th><th>Notes saisies / inscrits</th><th>Campagne</th></tr></thead>
+            <tbody>
+              <tr v-for="evaluation in evaluations" :key="evaluation.id">
+                <td>{{ evaluation.course_code }} · {{ evaluation.class_code }}</td>
+                <td>{{ evaluation.libelle }}</td>
+                <td>{{ evaluation.type_label }} · {{ evaluation.session }}</td>
+                <td>{{ formatDateTime(evaluation.date_evaluation) }}</td>
+                <td>{{ evaluation.graded_students }} / {{ evaluation.enrolled_students }}</td>
+                <td>{{ evaluation.open_campaigns ? 'Ouverte' : 'Fermée' }}</td>
+              </tr>
+              <tr v-if="!evaluations.length"><td colspan="6" class="text-center text-muted">Aucune évaluation affectée.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section v-else-if="view === 'planning'" id="teacher-schedule" class="sky-panel">
+        <h2 class="h5">Emploi du temps</h2>
+        <p class="small text-muted">Les séances provisoires et publiées apparaissent ici. Les séances annulées sont masquées.</p>
+        <div class="table-responsive">
+          <table class="sky-table table table-sm">
+            <thead><tr><th>Date</th><th>Heures</th><th>Cours</th><th>Promotion</th><th>Salle</th><th>État</th></tr></thead>
+            <tbody>
+              <tr v-for="session in schedule" :key="session.id">
+                <td>{{ session.date_seance }}</td><td>{{ session.heure_debut }} – {{ session.heure_fin }}</td>
+                <td>{{ session.course_code }} · {{ session.course }}</td><td>{{ session.promotion }} · {{ session.promotion_label }}</td>
+                <td>{{ session.room_code }} · {{ session.room }}</td><td>{{ session.statut }}</td>
+              </tr>
+              <tr v-if="!schedule.length"><td colspan="6" class="text-center text-muted">Aucune séance planifiée sur la période.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section v-else id="teacher-grades" class="sky-panel">
+        <h2 class="h5">Saisie et soumission des notes</h2>
+        <p class="small text-muted">Toutes les notes sont sur 20, avec deux décimales au maximum. Vous pouvez enregistrer et soumettre plusieurs fois avant la fermeture de l’accès.</p>
+        <label class="form-label" for="teacher-evaluation">Évaluation affectée</label>
+        <select id="teacher-evaluation" class="form-select mb-3" :value="selectedEvaluationId" @change="selectEvaluation(($event.target as HTMLSelectElement).value)">
+          <option value="">Choisir un cours et une évaluation</option>
+          <option v-for="evaluation in evaluations" :key="evaluation.id" :value="evaluation.id">
+            {{ evaluation.course_code }} · {{ evaluation.class_code }} · {{ evaluation.libelle }} ({{ evaluation.session }})
+          </option>
+        </select>
+
+        <template v-if="selectedEvaluation">
+          <p class="small" :class="selectedEvaluation.open_campaigns ? 'text-success' : 'text-warning'">
+            {{ selectedEvaluation.open_campaigns ? 'Campagne ouverte : saisie et soumission autorisées.' : 'Campagne fermée : une autorisation temporaire du chef est nécessaire.' }}
+          </p>
+          <p v-if="selectedEvaluation.session === 'EXCEPTIONNELLE'" class="small text-info">
+            Associez chaque note à l’évaluation manquée correspondante; seule une absence justifiée peut être remplacée.
+          </p>
+          <div class="table-responsive">
+            <table class="sky-table table table-sm align-middle">
+              <thead><tr><th>Étudiant</th><th>Note / 20</th><th>Absence</th><th>Motif / justificatif</th><th v-if="selectedEvaluation.session === 'EXCEPTIONNELLE'">Évaluation remplacée</th></tr></thead>
+              <tbody>
+                <tr v-for="row in gradeRows" :key="row.inscription_ec_id">
+                  <td>{{ row.matricule }} · {{ row.nom }} {{ row.prenoms }}</td>
+                  <td>
+                    <input v-model.number="gradeDraft(row).score" class="form-control form-control-sm" type="number" min="0" max="20" step="0.01" :disabled="gradeDraft(row).absenceStatus !== 'AUCUNE'" />
+                  </td>
+                  <td>
+                    <select v-model="gradeDraft(row).absenceStatus" class="form-select form-select-sm" @change="handleAbsenceChange(row)">
+                      <option value="AUCUNE">Aucune</option>
+                      <option value="NON_JUSTIFIEE">Non justifiée (0)</option>
+                      <option value="JUSTIFIEE">Justifiée (évaluation exceptionnelle)</option>
+                    </select>
+                  </td>
+                  <td><input v-model="gradeDraft(row).reason" class="form-control form-control-sm" maxlength="500" :required="gradeDraft(row).absenceStatus !== 'AUCUNE'" /></td>
+                  <td v-if="selectedEvaluation.session === 'EXCEPTIONNELLE'">
+                    <select v-model="gradeDraft(row).replacementForEvaluationId" class="form-select form-select-sm">
+                      <option value="">Choisir l’évaluation</option>
+                      <option v-for="source in replacementOptions" :key="source.id" :value="source.id">{{ source.libelle }}</option>
+                    </select>
+                  </td>
+                </tr>
+                <tr v-if="!gradeRows.length"><td :colspan="selectedEvaluation.session === 'EXCEPTIONNELLE' ? 5 : 4" class="text-center text-muted">Aucun étudiant inscrit activement à ce cours.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="d-flex gap-2">
+            <button class="btn btn-outline-primary btn-sm" type="button" :disabled="saving || !gradeRows.length" @click="saveGrades">Enregistrer le brouillon</button>
+            <button class="btn btn-primary btn-sm" type="button" :disabled="saving || !gradeRows.length" @click="submitGrades">Soumettre au chef</button>
+          </div>
+        </template>
+
+        <h2 class="h5 mt-4">Historique des soumissions</h2>
+        <div class="table-responsive">
+          <table class="sky-table table table-sm">
+            <thead><tr><th>Date</th><th>Cours / évaluation</th><th>Notes</th><th>État</th><th>Retour</th></tr></thead>
+            <tbody>
+              <tr v-for="submission in submissions" :key="String(submission.id)">
+                <td>{{ formatDateTime(String(submission.date_soumission)) }}</td>
+                <td>{{ submission.course_code }} · {{ submission.evaluation }}</td>
+                <td>{{ submission.lines }}</td><td>{{ submission.statut }}</td><td>{{ submission.commentaire_decision || '—' }}</td>
+              </tr>
+              <tr v-if="!submissions.length"><td colspan="5" class="text-center text-muted">Aucune soumission pour le moment.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+  </SkyLearnLayout>
+</template>

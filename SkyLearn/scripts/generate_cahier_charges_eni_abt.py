@@ -36,7 +36,7 @@ DOCS = ROOT / "docs"
 PDF_PATH = DOCS / "Cahier_des_charges_SI_ENI_ABT_2026-2027.pdf"
 DOCX_PATH = DOCS / "Cahier_des_charges_SI_ENI_ABT_2026-2027.docx"
 AS_OF = "11 novembre 2026"
-DOCUMENT_VERSION = "1.3"
+DOCUMENT_VERSION = "1.4"
 
 BLACK = "#000000"
 INK = "#202020"
@@ -103,6 +103,7 @@ SECTIONS = [
                     ["Anciens étudiants", "Rechercher un dossier historique vérifié et demander/obtenir des attestations ou relevés selon les habilitations."],
                     ["Information publique", "Assistant conversationnel sur corpus approuvé; aucun accès aux dossiers étudiants privés."],
                     ["Socle pédagogique", "Cours, ressources, évaluations, quiz, présences et notes intégrés au suivi officiel des inscriptions et résultats."],
+                    ["Stack recommandée", "Java + Spring Boot, Vue 3 + TypeScript et PostgreSQL; monolithe modulaire, API documentée et stockage de documents séparé."],
                     ["Déploiement cible", "Hybride, sous réserve d’une décision formelle de l’établissement."],
                     ["Langues", "Français en priorité; anglais selon les contenus et ressources validés."],
                     ["Statut du document", "Version de travail à valider par la direction et les services ENI-ABT."],
@@ -387,35 +388,49 @@ SECTIONS = [
                 "subtitle": "C.1 Type et caractéristiques",
                 "blocks": [
                     P(
-                        "Application web transactionnelle propre à l’ENI-ABT, complétée "
-                        "par des portails utilisateurs et une API HTTP versionnée. La première "
-                        "phase doit privilégier un monolithe modulaire Django (domaines séparés, "
-                        "contrats d’API et migrations propres) plutôt qu’une architecture "
-                        "microservices prématurée. Les modèles de données, règles métier, rôles "
-                        "et intégrations seront définis à partir des processus validés par "
-                        "l’ENI-ABT; les produits du marché ne dictent pas les choix finaux."
+                        "Application web transactionnelle propre à l’ENI-ABT : frontend Vue 3 "
+                        "avec TypeScript, backend Java avec Spring Boot et API REST versionnée. "
+                        "La première phase privilégie un monolithe modulaire avec domaines, "
+                        "transactions et contrats d’API explicites, plutôt qu’une architecture "
+                        "microservices prématurée. PostgreSQL est le référentiel transactionnel "
+                        "principal; le modèle métier reste défini par les processus validés par "
+                        "l’ENI-ABT."
                     ),
                     T(
-                        ["Composant cible", "Proposition à valider"],
+                        ["Composant", "Choix recommandé", "Motif et règle de mise en œuvre"],
                         [
-                            ["Backend", "Python + version Django maintenue; DRF/API ou mécanisme API équivalent à sélectionner après audit."],
-                            ["Versionnement framework", "Choisir au démarrage une version maintenue de Django; vérifier le calendrier de support, les dépendances, les correctifs de sécurité et la compatibilité des composants retenus."],
-                            ["Données relationnelles", "PostgreSQL, version majeure supportée, mises à jour mineures régulières et stratégie de sauvegarde/restauration."],
-                            ["Interface", "Web responsive; conserver les gabarits Django si cela réduit le risque, ou ajouter un frontend React/PWA seulement si les besoins UX et compétences le justifient."],
-                            ["Identité", "Django auth au pilote; SSO OIDC/MFA institutionnel à intégrer si un fournisseur d’identité existe et après décision d’architecture."],
-                            ["Documents", "Stockage objet privé compatible S3 ou service institutionnel; URL signée/contrôle d’accès, antivirus et métadonnées."],
-                            ["Asynchronisme", "Tâches de fond et cache (Redis/Celery ou équivalent) lorsque les volumes et l’exploitation justifient ces composants."],
-                            ["Interface d’intégration", "API décrite avec OpenAPI; imports/exports idempotents, journalisés et versionnés."],
-                            ["Déploiement", "Images conteneurisées; environnements séparés; pipeline CI/CD, secrets hors dépôt et infrastructure reproductible."],
+                            ["Backend", "Java LTS et Spring Boot, versions maintenues au démarrage.", "Monolithe modulaire; modules métier séparés; services transactionnels et validation côté serveur; dépendances mises à jour."],
+                            ["Frontend", "Vue 3 + TypeScript, interface responsive.", "Composants réutilisables, typage des échanges avec l’API, navigation accessible et client web séparé du backend."],
+                            ["API", "REST JSON versionnée, contrat OpenAPI.", "Contrôles d’accès côté serveur; pagination; validation; erreurs cohérentes; compatibilité documentée."],
+                            ["Identité et sécurité", "Spring Security; OIDC/SSO et MFA si l’ENI-ABT dispose d’un fournisseur compatible.", "Rôles, délégations et périmètres organisationnels vérifiés par le serveur; moindre privilège et audit des opérations sensibles."],
+                            ["Base transactionnelle", "PostgreSQL, version supportée au lancement.", "Contraintes relationnelles, transactions, index et outils de réplication/sauvegarde; une même base source de vérité pour scolarité, notes et paiements."],
+                            ["Accélération", "Redis seulement si les tests de charge révèlent un besoin mesuré.", "Cache ou traitement temporaire, jamais source de vérité pour les inscriptions, notes, archives ou paiements."],
+                            ["Documents", "Stockage privé séparé compatible S3 ou service institutionnel.", "Métadonnées relationnelles en PostgreSQL; contrôle d’accès, antivirus, intégrité, versions et URL signées."],
+                            ["Asynchronisme", "File de tâches après mesure des volumes et de l’exploitation.", "Notifications, génération de documents et rapprochements; tâches idempotentes, suivies et relançables."],
+                            ["Déploiement", "Images conteneurisées; environnements distincts; CI/CD.", "Secrets hors dépôt, tests automatisés, supervision, sauvegarde chiffrée et procédures de restauration."],
                         ],
-                        [0.24, 0.76],
+                        [0.18, 0.3, 0.52],
+                    ),
+                    P(
+                        "PostgreSQL est retenu pour l’intégrité relationnelle, les transactions, "
+                        "les contraintes, l’indexation et les mécanismes de sauvegarde/réplication "
+                        "utiles aux dossiers, notes et paiements. Aucun SGBD n’est le plus rapide "
+                        "pour toutes les charges. Les performances seront vérifiées sur les "
+                        "requêtes et volumes mesurés; cache, partitionnement et réplication ne "
+                        "seront ajoutés qu’en réponse à des tests."
                     ),
                     C(
-                        "Décision de version",
-                        "Les versions de framework changent au fil du calendrier 2026-2027. "
-                        "Le marché et l’équipe doivent figer la version effectivement maintenue "
-                        "au début de l’implémentation, avec compatibilité dépendances vérifiée et "
-                        "fenêtre de mise à jour définie.",
+                        "Pourquoi ce choix",
+                        "Spring Boot est retenu pour structurer un noyau institutionnel transactionnel "
+                        "et maintenable, avec des mécanismes intégrés d’exploitation tels que la "
+                        "configuration externe, les contrôles de santé et les métriques. Vue 3 "
+                        "permet de construire des interfaces modulaires en JavaScript; TypeScript "
+                        "ajoute des contrôles utiles à un portail étendu. Node.js/Express reste "
+                        "une alternative valable pour des équipes très à l’aise avec JavaScript, "
+                        "mais son event loop doit rester non bloquant et la sécurité, la validation "
+                        "et la discipline transactionnelle doivent être composées et testées. "
+                        "Aucun de ces choix ne garantit à lui seul la performance : elle sera "
+                        "mesurée sur des parcours et charges représentatifs.",
                     ),
                 ],
             },
@@ -879,6 +894,14 @@ SECTIONS = [
                     ["https://docs.openedx.org/en/latest/community/release_notes/verawood/verawood_rp.html", "Notes officielles Open edX Verawood (juillet 2026) : rôles d’équipe et périmètre d’accès par cours/organisation."],
                     ["https://docs.openedx.org/en/latest/community/release_notes/verawood/verawood_marketing_notes.html", "Notes officielles Open edX Verawood : assistant IA apprenant ancré dans une leçon; fonction d’aide pédagogique, pas assistant de procédure publique."],
                     ["https://docs.openedx.org/en/latest/learners/SFD_content_availability.html", "Documentation officielle Open edX : contenu et cours archivés; ne décrit pas l’archivage des dossiers académiques institutionnels."],
+                    ["https://spring.io/projects/spring-boot", "Documentation officielle Spring Boot : applications autonomes, configuration externalisée, métriques et contrôles de santé."],
+                    ["https://docs.spring.io/spring-boot/system-requirements.html", "Prérequis de la version Spring Boot courante; versions de Java, Maven et Gradle à reconfirmer au lancement."],
+                    ["https://docs.spring.io/spring-security/reference/index.html", "Documentation officielle Spring Security : authentification, autorisation et protections contre les attaques courantes."],
+                    ["https://vuejs.org/guide/introduction.html", "Documentation officielle Vue 3 : framework JavaScript de composants pour les interfaces web."],
+                    ["https://vuejs.org/guide/typescript/overview.html", "Documentation officielle Vue et TypeScript : support de types intégré et vérification statique recommandée."],
+                    ["https://nodejs.org/en/learn/asynchronous-work/dont-block-the-event-loop", "Documentation officielle Node.js : modèle event loop/worker pool, capacité d’I/O et risques de blocage pour le débit."],
+                    ["https://www.postgresql.org/about/", "Documentation officielle PostgreSQL : intégrité relationnelle, transactions, index, partitionnement, sécurité et restauration."],
+                    ["https://www.postgresql.org/docs/current/high-availability.html", "Documentation PostgreSQL 18 sur la haute disponibilité, l’équilibrage de charge et la réplication."],
                     ["https://www.postgresql.org/support/versioning/", "Politique officielle de support de PostgreSQL."],
                     ["https://asvs.owasp.org/", "OWASP ASVS 5.0.0, exigences de vérification sécurité applicative."],
                     ["https://www.nist.gov/cyberframework", "NIST Cybersecurity Framework 2.0."],
@@ -1044,7 +1067,7 @@ def build_docx():
         ("Institution", "École Nationale d’Ingénieurs Abderhamane Baba Touré (ENI-ABT)"),
         ("Référence", DOCUMENT_REFERENCE),
         ("Version / date", f"{DOCUMENT_VERSION} - {AS_OF}"),
-        ("Révision", "Benchmark de SIS existants et intégration des fonctions pédagogiques; ajout du Directeur des études."),
+        ("Révision", "Choix de stack Spring Boot, Vue 3 et PostgreSQL; intégration du benchmark et des fonctions pédagogiques."),
         ("Statut", "Projet de document, pour revue et validation institutionnelle"),
         ("Rédaction", "Équipe projet, à compléter"),
         ("Approbation", "Nom, fonction, signature et date, à renseigner"),
@@ -1302,7 +1325,7 @@ def build_pdf():
     cover_rows = [
         [Paragraph("<b>Référence</b>", styles["TableFR"]), Paragraph(DOCUMENT_REFERENCE, styles["TableFR"])],
         [Paragraph("<b>Version et date</b>", styles["TableFR"]), Paragraph(f"{DOCUMENT_VERSION} - {AS_OF}", styles["TableFR"])],
-        [Paragraph("<b>Révision</b>", styles["TableFR"]), Paragraph("Benchmark de SIS existants, fonctions pédagogiques intégrées et ajout du Directeur des études", styles["TableFR"])],
+        [Paragraph("<b>Révision</b>", styles["TableFR"]), Paragraph("Stack retenue : Spring Boot, Vue 3 et PostgreSQL; benchmark et fonctions pédagogiques intégrés", styles["TableFR"])],
         [Paragraph("<b>Statut</b>", styles["TableFR"]), Paragraph("Projet de document, pour revue et validation", styles["TableFR"])],
         [Paragraph("<b>Rédaction</b>", styles["TableFR"]), Paragraph("Équipe projet, à compléter", styles["TableFR"])],
         [Paragraph("<b>Approbation</b>", styles["TableFR"]), Paragraph("Nom, fonction, signature et date, à renseigner", styles["TableFR"])],

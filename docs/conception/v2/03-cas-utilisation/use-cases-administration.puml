@@ -1,0 +1,33 @@
+@startuml
+left to right direction
+actor "Secrétariat général" as SG
+actor "Étudiant / ancien étudiant" as Learner
+actor "Signataire habilité" as Signer
+actor "Vérificateur externe" as Verifier
+rectangle "Secrétariat et documents" {
+  usecase "Recevoir une demande documentaire" as Receive
+  usecase "Vérifier dossier et pièces" as Check
+  usecase "Générer document" as Generate
+  usecase "Faire approuver et signer" as Approve
+  usecase "Numéroter et émettre" as Issue
+  usecase "Révoquer un document erroné" as Revoke
+  usecase "Vérifier authenticité" as Verify
+  usecase "Notifier demandeur" as Notify
+  usecase "Journaliser délivrance" as Audit
+}
+Learner --> Receive
+Learner --> Verify
+SG --> Check
+SG --> Generate
+SG --> Revoke
+SG --> Issue
+Signer --> Approve
+Verifier --> Verify
+Receive ..> Check : <<include>>
+Generate ..> Check : <<include>>
+Issue ..> Approve : <<include>>
+Issue ..> Audit : <<include>>
+Revoke ..> Audit : <<include>>
+Issue ..> Notify : <<include>>
+Verify ..> Audit : <<include>>
+@enduml

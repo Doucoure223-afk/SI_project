@@ -1,0 +1,39 @@
+@startuml
+left to right direction
+actor "Directeur des études" as Studies
+actor "Chef de département" as Head
+actor "Membre du jury" as Jury
+rectangle "Espace du Directeur des études" {
+  usecase "Consulter calendrier académique" as Calendar
+  usecase "Suivre activités des départements" as Follow
+  usecase "Consulter rapports consolidés autorisés" as Reports
+  usecase "Coordonner activités pédagogiques" as Coordinate
+  usecase "Examiner résultats selon délégation" as Results
+  usecase "Participer ou présider une délibération" as Deliberate
+  usecase "Approuver étape déléguée" as Approve
+  usecase "Vérifier périmètre et permission" as Scope
+  usecase "Tracer consultation/décision" as Audit
+}
+Studies --> Calendar
+Studies --> Follow
+Studies --> Reports
+Studies --> Coordinate
+Studies --> Results
+Studies --> Deliberate
+Studies --> Approve
+Head --> Coordinate
+Head --> Follow
+Jury --> Deliberate
+Follow ..> Scope : <<include>>
+Reports ..> Scope : <<include>>
+Results ..> Scope : <<include>>
+Deliberate ..> Scope : <<include>>
+Approve ..> Scope : <<include>>
+Results ..> Audit : <<include>>
+Deliberate ..> Audit : <<include>>
+Approve ..> Audit : <<include>>
+note right of Studies
+  Les actes d'approbation et la vision transversale
+  sont attribués explicitement, jamais par titre seul.
+end note
+@enduml

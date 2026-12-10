@@ -1,0 +1,22 @@
+# Java / Maven
+target/
+/.m2/
+!.mvn/wrapper/maven-wrapper.jar
+
+# Node / Vue
+node_modules/
+dist/
+coverage/
+.vite/
+
+# Environment and local secrets
+.env
+.env.*
+!.env.example
+
+# IDE and operating system
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db

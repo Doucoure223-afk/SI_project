@@ -1,0 +1,125 @@
+@startuml
+hide empty members
+skinparam classAttributeIconSize 0
+
+class TeachingUnit <<entity>> {
+  +id: UUID
+  +code: String
+  +name: String
+}
+class TeachingModule <<entity>> {
+  +id: UUID
+  +code: String
+  +name: String
+}
+class ProgramUnit <<entity>> {
+  +id: UUID
+  +order: int
+  +credits: Decimal [0..1]
+  +coefficient: Decimal [0..1]
+}
+class UnitModule <<entity>> {
+  +id: UUID
+  +order: int
+  +credits: Decimal [0..1]
+  +coefficient: Decimal [0..1]
+}
+class CourseOffering <<entity>> {
+  +id: UUID
+  +code: String
+  +status: OfferingStatus
+  +validateCompatibility(): void
+}
+class TeacherProfile <<entity>> {
+  +id: UUID
+  +status: TeacherStatus
+}
+class Department <<entity>> {
+  +id: UUID
+  +code: String
+  +name: String
+}
+class TeacherDepartmentAssignment <<entity>> {
+  +id: UUID
+  +duty: String
+  +validFrom: LocalDate
+  +validUntil: LocalDate [0..1]
+}
+class TeachingAssignment <<entity>> {
+  +id: UUID
+  +duty: TeachingDuty
+  +validFrom: LocalDate
+  +validUntil: LocalDate [0..1]
+  +isActiveAt(at: Instant): boolean
+}
+class Assessment <<entity>> {
+  +id: UUID
+  +type: AssessmentType
+  +weight: Decimal
+  +maximumScore: Decimal
+  +validateScore(value: Decimal): void
+}
+class GradeCampaign <<entity>> {
+  +id: UUID
+  +status: CampaignStatus
+  +opensAt: Instant
+  +deadlineAt: Instant
+}
+class AssignmentService <<service>> {
+  +assign(teacherId: UUID, offeringId: UUID, duty: TeachingDuty): void
+  +checkTeacherScope(teacherId: UUID, offeringId: UUID): boolean
+}
+class CourseCatalogService <<service>> {
+  +publishOffering(offeringId: UUID): void
+  +validateProgramVersion(offeringId: UUID): void
+}
+enum OfferingStatus {
+  DRAFT
+  ACTIVE
+  CANCELLED
+  COMPLETED
+}
+enum AssessmentType {
+  EXAM
+  QUIZ
+  PRACTICAL
+  CONTINUOUS
+  RESIT
+  OTHER
+}
+enum TeachingDuty {
+  COORDINATOR
+  LECTURER
+  ASSISTANT
+  OTHER
+}
+enum CampaignStatus {
+  PLANNED
+  OPEN
+  CLOSED
+  REOPENED
+  CANCELLED
+}
+
+TeachingUnit "1" *-- "1..*" UnitModule
+TeachingModule "1" -- "0..*" UnitModule
+ProgramVersion "1" *-- "1..*" ProgramUnit
+ProgramPeriod "1" *-- "0..*" ProgramUnit
+TeachingUnit "1" -- "0..*" ProgramUnit
+CourseOffering "*" --> "1" UnitModule
+CourseOffering "*" --> "1" AcademicClass
+CourseOffering "*" --> "1" AcademicPeriod
+CourseOffering "1" *-- "0..*" Assessment
+CourseOffering "1" *-- "0..*" TeachingAssignment
+TeachingAssignment "*" --> "1" TeacherProfile
+TeacherProfile "1" *-- "0..*" TeacherDepartmentAssignment
+TeacherDepartmentAssignment "*" --> "1" Department
+CourseOffering "1" *-- "0..*" GradeCampaign
+GradeCampaign "1" o-- "1..*" Assessment : évaluations couvertes
+AssignmentService ..> TeachingAssignment
+CourseCatalogService ..> CourseOffering
+note bottom of CourseOffering
+  Une offre est l'enseignement d'un module du programme
+  pour une classe et une période académiques réelles.
+end note
+@enduml

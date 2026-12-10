@@ -1,0 +1,530 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import SkyLearnLayout from '../components/SkyLearnLayout.vue'
+import {
+  administrationApi,
+  setApiCredentials,
+  type Column,
+  type DepartmentHeadAccountOptions,
+  type LinkedStudentAccount,
+  type ManagedAnnouncement,
+  type Resource,
+  type StudentAccountOption,
+  type TeacherAccountOptions,
+} from '../services/api'
+
+function localDateToday() {
+  const date = new Date()
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+const resources = ref<Resource[]>([])
+const selected = ref('etudiant')
+const columns = ref<Column[]>([])
+const rows = ref<Record<string, unknown>[]>([])
+const form = ref<Record<string, string>>({})
+const editingId = ref<string | null>(null)
+const loading = ref(false)
+const error = ref('')
+const search = ref('')
+const login = ref('')
+const password = ref('')
+const authenticated = ref(false)
+const studentCandidates = ref<StudentAccountOption[]>([])
+const studentAccount = ref({ studentId: '', login: '', email: '', initialPassword: '' })
+const accountMessage = ref('')
+const linkedStudentAccounts = ref<LinkedStudentAccount[]>([])
+const studentPasswordReset = ref({ studentId: '', initialPassword: '' })
+const passwordResetMessage = ref('')
+const departmentHeadOptions = ref<DepartmentHeadAccountOptions>({ teachers: [], departments: [] })
+const departmentHeadAccount = ref({
+  teacherId: '',
+  departmentId: '',
+  login: '',
+  email: '',
+  initialPassword: '',
+  validFrom: localDateToday(),
+  validUntil: '',
+  appointmentReference: '',
+})
+const departmentHeadMessage = ref('')
+const teacherAccountOptions = ref<TeacherAccountOptions>({ teachers: [], linked: [] })
+const teacherAccount = ref({ teacherId: '', login: '', email: '', initialPassword: '' })
+const teacherAccountMessage = ref('')
+const announcements = ref<ManagedAnnouncement[]>([])
+const announcementMessage = ref('')
+const announcementForm = ref({ title: '', content: '', startsAt: '', endsAt: '' })
+const selectedResourceIsReadOnly = computed(() => ['utilisateur', 'utilisateur_role'].includes(selected.value))
+
+const editableColumns = computed(() => columns.value.filter((column) => column.name !== 'id' && !column.default_value))
+const visibleRows = computed(() => {
+  const needle = search.value.toLocaleLowerCase('fr').trim()
+  return !needle ? rows.value : rows.value.filter((row) => JSON.stringify(row).toLocaleLowerCase('fr').includes(needle))
+})
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    ;[columns.value, rows.value] = await Promise.all([
+      administrationApi.columns(selected.value),
+      administrationApi.rows(selected.value),
+    ])
+    form.value = {}
+    editingId.value = null
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Erreur inconnue.'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function save() {
+  try {
+    if (editingId.value) await administrationApi.update(selected.value, editingId.value, form.value)
+    else await administrationApi.create(selected.value, form.value)
+    await load()
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Enregistrement impossible.'
+  }
+}
+
+function edit(row: Record<string, unknown>) {
+  editingId.value = String(row.id)
+  form.value = Object.fromEntries(
+    editableColumns.value
+      .filter((column) => row[column.name] != null)
+      .map((column) => [column.name, String(row[column.name])]),
+  )
+  document.querySelector('.create')?.scrollIntoView({ behavior: 'smooth' })
+}
+
+function cancelEdit() {
+  editingId.value = null
+  form.value = {}
+}
+
+async function remove(id: unknown) {
+  if (!id || !confirm('Supprimer cet enregistrement ?')) return
+  try {
+    await administrationApi.remove(selected.value, String(id))
+    await load()
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Suppression impossible.'
+  }
+}
+
+async function createStudentAccount() {
+  accountMessage.value = ''
+  try {
+    const result = await administrationApi.createStudentAccount(studentAccount.value)
+    accountMessage.value = `Compte ${result.login} créé pour ${result.student.prenoms} ${result.student.nom}. Transmettez le mot de passe initial par un canal distinct.`
+    studentAccount.value = { studentId: '', login: '', email: '', initialPassword: '' }
+    studentCandidates.value = await administrationApi.studentAccountOptions()
+  } catch (reason) {
+    accountMessage.value = reason instanceof Error ? reason.message : 'Création du compte impossible.'
+  }
+}
+
+async function resetStudentPassword() {
+  passwordResetMessage.value = ''
+  try {
+    await administrationApi.resetStudentPassword(
+      studentPasswordReset.value.studentId,
+      studentPasswordReset.value.initialPassword,
+    )
+    passwordResetMessage.value = 'Mot de passe réinitialisé. Transmettez le nouveau secret par un canal distinct.'
+    studentPasswordReset.value = { studentId: '', initialPassword: '' }
+  } catch (reason) {
+    passwordResetMessage.value = reason instanceof Error ? reason.message : 'Réinitialisation impossible.'
+  }
+}
+
+async function createDepartmentHeadAccount() {
+  departmentHeadMessage.value = ''
+  try {
+    const result = await administrationApi.createDepartmentHeadAccount({
+      ...departmentHeadAccount.value,
+      validUntil: departmentHeadAccount.value.validUntil || null,
+    })
+    departmentHeadMessage.value = `Compte ${result.login} créé pour ${result.teacher.prenoms} ${result.teacher.nom}, rattaché à ${result.department.label}. Remettez les identifiants par un canal distinct.`
+    departmentHeadAccount.value = {
+      teacherId: '',
+      departmentId: '',
+      login: '',
+      email: '',
+      initialPassword: '',
+      validFrom: localDateToday(),
+      validUntil: '',
+      appointmentReference: '',
+    }
+    departmentHeadOptions.value = await administrationApi.departmentHeadAccountOptions()
+  } catch (reason) {
+    departmentHeadMessage.value = reason instanceof Error ? reason.message : 'Création du compte impossible.'
+  }
+}
+
+async function createTeacherAccount() {
+  teacherAccountMessage.value = ''
+  try {
+    const result = await administrationApi.createTeacherAccount(teacherAccount.value)
+    teacherAccountMessage.value = `Compte ${result.login} créé pour ${result.teacher.prenoms} ${result.teacher.nom}. Transmettez les identifiants par un canal distinct.`
+    teacherAccount.value = { teacherId: '', login: '', email: '', initialPassword: '' }
+    teacherAccountOptions.value = await administrationApi.teacherAccountOptions()
+  } catch (reason) {
+    teacherAccountMessage.value = reason instanceof Error ? reason.message : 'Création du compte impossible.'
+  }
+}
+
+async function loadAnnouncements() {
+  announcements.value = await administrationApi.announcements()
+}
+
+async function createAnnouncement() {
+  announcementMessage.value = ''
+  try {
+    await administrationApi.createAnnouncement({
+      ...announcementForm.value,
+      title: announcementForm.value.title.trim(),
+      content: announcementForm.value.content.trim(),
+      startsAt: announcementForm.value.startsAt
+        ? new Date(announcementForm.value.startsAt).toISOString()
+        : new Date().toISOString(),
+      endsAt: announcementForm.value.endsAt
+        ? new Date(announcementForm.value.endsAt).toISOString()
+        : null,
+    })
+    announcementMessage.value = 'Brouillon créé. Publiez-le après vérification.'
+    announcementForm.value = { title: '', content: '', startsAt: '', endsAt: '' }
+    await loadAnnouncements()
+  } catch (reason) {
+    announcementMessage.value = reason instanceof Error ? reason.message : 'Création de l’annonce impossible.'
+  }
+}
+
+async function publishAnnouncement(announcement: ManagedAnnouncement) {
+  try {
+    await administrationApi.publishAnnouncement(announcement.id)
+    announcementMessage.value = 'Annonce publiée et notifications portail générées pour les étudiants concernés.'
+    await loadAnnouncements()
+  } catch (reason) {
+    announcementMessage.value = reason instanceof Error ? reason.message : 'Publication impossible.'
+  }
+}
+
+watch(selected, load)
+
+async function connect() {
+  setApiCredentials(login.value, password.value)
+  try {
+    ;[resources.value, studentCandidates.value, linkedStudentAccounts.value, departmentHeadOptions.value, teacherAccountOptions.value, announcements.value] = await Promise.all([
+      administrationApi.resources(),
+      administrationApi.studentAccountOptions(),
+      administrationApi.linkedStudentAccounts(),
+      administrationApi.departmentHeadAccountOptions(),
+      administrationApi.teacherAccountOptions(),
+      administrationApi.announcements(),
+    ])
+    authenticated.value = true
+    await load()
+  } catch {
+    error.value = 'Connexion refusée.'
+  }
+}
+
+onMounted(() => undefined)
+</script>
+
+<template>
+  <SkyLearnLayout
+    role-label="Administrateur"
+    :user-label="authenticated ? login : 'AD'"
+    user-subtitle="Panneau d’administration"
+    v-model:search-model="search"
+    search-placeholder="Rechercher dans les données"
+  >
+    <nav style="--bs-breadcrumb-divider: '>'" aria-label="breadcrumb">
+      <ol class="breadcrumb">
+        <li class="breadcrumb-item"><RouterLink to="/">Accueil</RouterLink></li>
+        <li class="breadcrumb-item active" aria-current="page">Administration</li>
+      </ol>
+    </nav>
+
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h1 class="title-1 mb-0">Admin Panel</h1>
+      <RouterLink class="btn btn-outline-secondary btn-sm" to="/">← Tableau de bord</RouterLink>
+    </div>
+    <p class="text-muted">Gestion centralisée des entités du dictionnaire de données.</p>
+
+    <form v-if="!authenticated" class="row g-3 align-items-end sky-panel mb-3" style="max-width: 720px" @submit.prevent="connect">
+      <div class="col-md-4">
+        <label class="form-label">Identifiant</label>
+        <input v-model="login" class="form-control" autocomplete="username" />
+      </div>
+      <div class="col-md-4">
+        <label class="form-label">Mot de passe</label>
+        <input v-model="password" class="form-control" type="password" autocomplete="current-password" />
+      </div>
+      <div class="col-md-4">
+        <button class="btn btn-primary w-100" type="submit">Ouvrir l’administration</button>
+      </div>
+    </form>
+
+    <p v-if="error" class="alert alert-danger py-2">{{ error }}</p>
+
+    <div v-if="authenticated" class="row g-3">
+      <div class="col-12">
+        <form class="sky-panel" @submit.prevent="createAnnouncement">
+          <h2 class="h5">Annonces institutionnelles</h2>
+          <p class="small text-muted">Une annonce reste un brouillon jusqu’à sa publication. Une publication immédiate crée une notification dans le portail des étudiants actifs.</p>
+          <p v-if="announcementMessage" class="alert alert-info py-2" role="status">{{ announcementMessage }}</p>
+          <div class="row g-2 align-items-end">
+            <label class="col-md-4">Titre
+              <input v-model="announcementForm.title" class="form-control" maxlength="180" required />
+            </label>
+            <label class="col-md-4">Début de visibilité (facultatif)
+              <input v-model="announcementForm.startsAt" class="form-control" type="datetime-local" />
+            </label>
+            <label class="col-md-4">Fin de visibilité (facultatif)
+              <input v-model="announcementForm.endsAt" class="form-control" type="datetime-local" />
+            </label>
+            <label class="col-12">Contenu
+              <textarea v-model="announcementForm.content" class="form-control" rows="3" maxlength="10000" required />
+            </label>
+            <div class="col-12"><button class="btn btn-primary btn-sm" type="submit">Créer le brouillon</button></div>
+          </div>
+          <div v-if="announcements.length" class="table-responsive mt-3">
+            <table class="sky-table table table-sm align-middle">
+              <thead><tr><th>Titre</th><th>État</th><th>Publication</th><th>Action</th></tr></thead>
+              <tbody><tr v-for="announcement in announcements" :key="announcement.id">
+                <td>{{ announcement.titre }}</td><td>{{ announcement.statut }}</td>
+                <td>{{ announcement.date_publication ? new Date(announcement.date_publication).toLocaleString('fr-FR') : '—' }}</td>
+                <td><button v-if="announcement.statut === 'BROUILLON'" class="btn btn-sm btn-outline-primary" type="button" @click="publishAnnouncement(announcement)">Publier</button></td>
+              </tr></tbody>
+            </table>
+          </div>
+        </form>
+      </div>
+      <div class="col-12">
+        <form class="sky-panel" @submit.prevent="createStudentAccount">
+          <h2 class="h5">Créer un compte étudiant</h2>
+          <p class="small text-muted">Le compte est lié à un dossier étudiant et reçoit uniquement le rôle Étudiant. Choisissez un mot de passe initial d’au moins 12 caractères.</p>
+          <p v-if="!studentCandidates.length" class="alert alert-light py-2" role="status">Aucun dossier étudiant actif sans compte n’est disponible.</p>
+          <p v-if="accountMessage" class="alert alert-info py-2" role="status">{{ accountMessage }}</p>
+          <div class="row g-2 align-items-end">
+            <div class="col-md-3">
+              <label class="form-label">Dossier étudiant</label>
+              <select v-model="studentAccount.studentId" class="form-select" required>
+                <option value="" disabled>Choisir un étudiant</option>
+                <option v-for="student in studentCandidates" :key="student.id" :value="student.id">
+                  {{ student.matricule }} — {{ student.nom }} {{ student.prenoms }}
+                </option>
+              </select>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label">Identifiant</label>
+              <input v-model="studentAccount.login" class="form-control" autocomplete="off" minlength="3" maxlength="80" required />
+            </div>
+            <div class="col-md-3">
+              <label class="form-label">Courriel</label>
+              <input v-model="studentAccount.email" class="form-control" type="email" maxlength="160" required />
+            </div>
+            <div class="col-md-3">
+              <label class="form-label">Mot de passe initial</label>
+              <input v-model="studentAccount.initialPassword" class="form-control" type="password" autocomplete="new-password" minlength="12" maxlength="72" required />
+            </div>
+            <div class="col-md-1">
+              <button class="btn btn-primary w-100" type="submit" :disabled="!studentCandidates.length">Créer</button>
+            </div>
+          </div>
+        </form>
+      </div>
+      <div class="col-12">
+        <form id="student-password-reset-form" class="sky-panel" @submit.prevent="resetStudentPassword">
+          <h2 class="h5">Réinitialiser le mot de passe étudiant</h2>
+          <p class="small text-muted">Cette opération remplace le mot de passe d’un compte étudiant actif. Le nouveau mot de passe n’est jamais affiché ni retourné par l’API.</p>
+          <p v-if="!linkedStudentAccounts.length" class="alert alert-light py-2" role="status">Aucun compte étudiant actif n’est disponible.</p>
+          <p v-if="passwordResetMessage" class="alert alert-info py-2" role="status">{{ passwordResetMessage }}</p>
+          <div class="row g-2 align-items-end">
+            <div class="col-md-5">
+              <label class="form-label">Compte étudiant</label>
+              <select id="student-password-reset-account" v-model="studentPasswordReset.studentId" class="form-select" required>
+                <option value="" disabled>Choisir un compte</option>
+                <option v-for="account in linkedStudentAccounts" :key="account.id" :value="account.id">
+                  {{ account.matricule }} — {{ account.nom }} {{ account.prenoms }} ({{ account.login }})
+                </option>
+              </select>
+            </div>
+            <div class="col-md-5">
+              <label class="form-label">Nouveau mot de passe (12 caractères minimum)</label>
+              <input id="student-password-reset-password" v-model="studentPasswordReset.initialPassword" class="form-control" type="password" autocomplete="new-password" minlength="12" maxlength="72" required />
+            </div>
+            <div class="col-md-2">
+              <button class="btn btn-outline-primary w-100" type="submit" :disabled="!linkedStudentAccounts.length">Réinitialiser</button>
+            </div>
+          </div>
+        </form>
+      </div>
+      <div class="col-12">
+        <form class="sky-panel" @submit.prevent="createTeacherAccount">
+          <h2 class="h5">Créer un compte enseignant</h2>
+          <p class="small text-muted">Chaque compte est lié à une fiche enseignant et reçoit uniquement l’accès enseignant. Un chef de département conserve un seul compte avec ses deux rôles.</p>
+          <p v-if="!teacherAccountOptions.teachers.length" class="alert alert-light py-2" role="status">Aucun enseignant actif sans compte n’est disponible.</p>
+          <p v-if="teacherAccountMessage" class="alert alert-info py-2" role="status">{{ teacherAccountMessage }}</p>
+          <div class="row g-2 align-items-end">
+            <div class="col-md-3">
+              <label class="form-label">Enseignant</label>
+              <select v-model="teacherAccount.teacherId" class="form-select" required>
+                <option value="" disabled>Choisir une fiche enseignant</option>
+                <option v-for="teacher in teacherAccountOptions.teachers" :key="teacher.id" :value="teacher.id">
+                  {{ teacher.code }} — {{ teacher.nom }} {{ teacher.prenoms }}
+                </option>
+              </select>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label">Identifiant</label>
+              <input v-model="teacherAccount.login" class="form-control" autocomplete="off" minlength="3" maxlength="80" required />
+            </div>
+            <div class="col-md-3">
+              <label class="form-label">Courriel</label>
+              <input v-model="teacherAccount.email" class="form-control" type="email" maxlength="160" required />
+            </div>
+            <div class="col-md-3">
+              <label class="form-label">Mot de passe initial</label>
+              <input v-model="teacherAccount.initialPassword" class="form-control" type="password" autocomplete="new-password" minlength="12" maxlength="72" required />
+            </div>
+            <div class="col-md-1">
+              <button class="btn btn-primary w-100" type="submit" :disabled="!teacherAccountOptions.teachers.length">Créer</button>
+            </div>
+          </div>
+          <div v-if="teacherAccountOptions.linked.length" class="small text-muted mt-2">
+            {{ teacherAccountOptions.linked.length }} compte(s) enseignant(s) déjà liés, dont les éventuels chefs de département.
+          </div>
+        </form>
+      </div>
+      <div class="col-12">
+        <form class="sky-panel" @submit.prevent="createDepartmentHeadAccount">
+          <h2 class="h5">Créer un compte de chef de département</h2>
+          <p class="small text-muted">Le compte est lié à un enseignant et à une nomination datée; son accès est limité au département choisi. Le mot de passe est stocké sous forme hachée.</p>
+          <p v-if="!departmentHeadOptions.teachers.length" class="alert alert-light py-2" role="status">Aucun enseignant actif sans compte n’est disponible.</p>
+          <p v-if="!departmentHeadOptions.departments.length" class="alert alert-light py-2" role="status">Aucun département actif n’est disponible.</p>
+          <p v-if="departmentHeadMessage" class="alert alert-info py-2" role="status">{{ departmentHeadMessage }}</p>
+          <div class="row g-2 align-items-end">
+            <div class="col-md-3">
+              <label class="form-label">Enseignant</label>
+              <select v-model="departmentHeadAccount.teacherId" class="form-select" required>
+                <option value="" disabled>Choisir un enseignant</option>
+                <option v-for="teacher in departmentHeadOptions.teachers" :key="teacher.id" :value="teacher.id">
+                  {{ teacher.code }} — {{ teacher.nom }} {{ teacher.prenoms }}
+                </option>
+              </select>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label">Département</label>
+              <select v-model="departmentHeadAccount.departmentId" class="form-select" required>
+                <option value="" disabled>Choisir un département</option>
+                <option v-for="department in departmentHeadOptions.departments" :key="department.id" :value="department.id">
+                  {{ department.label }}
+                </option>
+              </select>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label">Identifiant</label>
+              <input v-model="departmentHeadAccount.login" class="form-control" autocomplete="off" minlength="3" maxlength="80" required />
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Courriel</label>
+              <input v-model="departmentHeadAccount.email" class="form-control" type="email" maxlength="160" required />
+            </div>
+            <div class="col-md-3">
+              <label class="form-label">Mot de passe initial</label>
+              <input v-model="departmentHeadAccount.initialPassword" class="form-control" type="password" autocomplete="new-password" minlength="12" maxlength="72" required />
+            </div>
+            <div class="col-md-2">
+              <label class="form-label">Début de fonction</label>
+              <input v-model="departmentHeadAccount.validFrom" class="form-control" type="date" required />
+            </div>
+            <div class="col-md-2">
+              <label class="form-label">Fin de fonction (facultative)</label>
+              <input v-model="departmentHeadAccount.validUntil" class="form-control" type="date" />
+            </div>
+            <div class="col-md-3">
+              <label class="form-label">Référence de nomination</label>
+              <input v-model="departmentHeadAccount.appointmentReference" class="form-control" maxlength="100" required />
+            </div>
+            <div class="col-md-2">
+              <button class="btn btn-primary w-100" type="submit" :disabled="!departmentHeadOptions.teachers.length || !departmentHeadOptions.departments.length">
+                Créer le compte
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+      <div class="col-md-3">
+        <div class="sky-panel">
+          <label class="form-label">Module</label>
+          <select v-model="selected" class="form-select">
+            <option v-for="resource in resources" :key="resource.name" :value="resource.name">
+              {{ resource.label }}
+            </option>
+          </select>
+        </div>
+      </div>
+      <div class="col-md-9">
+        <div class="sky-panel">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <h2 class="h5 text-capitalize mb-0">{{ selected.replace(/_/g, ' ') }}</h2>
+            <div class="d-flex gap-2">
+              <input v-model="search" class="form-control form-control-sm" style="width: 200px" placeholder="Rechercher" />
+              <button class="btn btn-sm btn-outline-secondary" type="button" @click="load">Actualiser</button>
+            </div>
+          </div>
+          <p v-if="loading" class="text-muted">Chargement…</p>
+          <div v-else class="table-responsive">
+            <table class="sky-table table table-sm">
+              <thead>
+                <tr>
+                  <th v-for="column in columns" :key="column.name">{{ column.name }}</th>
+                  <th v-if="!selectedResourceIsReadOnly">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in visibleRows" :key="String(row.id)">
+                  <td v-for="column in columns" :key="column.name">{{ row[column.name] }}</td>
+                  <td v-if="!selectedResourceIsReadOnly">
+                    <button class="btn btn-sm btn-outline-primary me-1" type="button" @click="edit(row)">Modifier</button>
+                    <button class="btn btn-sm btn-outline-danger" type="button" @click="remove(row.id)">Supprimer</button>
+                  </td>
+                </tr>
+                <tr v-if="!visibleRows.length">
+                  <td :colspan="columns.length + (selectedResourceIsReadOnly ? 0 : 1)" class="text-center text-muted">Aucune donnée.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <form v-if="!selectedResourceIsReadOnly" class="create mt-4 pt-3 border-top" @submit.prevent="save">
+            <h2 class="h5">{{ editingId ? 'Modifier l’enregistrement' : 'Nouvel enregistrement' }}</h2>
+            <div class="row g-2 mb-3">
+              <div v-for="column in editableColumns" :key="column.name" class="col-md-4">
+                <label class="form-label small">{{ column.name }}</label>
+                <input
+                  v-model="form[column.name]"
+                  class="form-control form-control-sm"
+                  :required="!column.nullable"
+                  :placeholder="column.type"
+                />
+              </div>
+            </div>
+            <button class="btn btn-primary btn-sm" type="submit">
+              {{ editingId ? 'Mettre à jour' : 'Enregistrer' }}
+            </button>
+            <button v-if="editingId" class="btn btn-outline-secondary btn-sm ms-2" type="button" @click="cancelEdit">
+              Annuler
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </SkyLearnLayout>
+</template>

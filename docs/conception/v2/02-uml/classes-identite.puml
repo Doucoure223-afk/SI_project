@@ -1,0 +1,119 @@
+@startuml
+hide empty members
+skinparam classAttributeIconSize 0
+
+package "Identité persistée" {
+  class Person <<entity>> {
+    +id: UUID
+    +familyName: String
+    +givenNames: String
+    +birthDate: LocalDate [0..1]
+    +changeContact(data: ContactData): void
+  }
+  class UserAccount <<entity>> {
+    +id: UUID
+    +login: String
+    +status: AccountStatus
+    +activate(): void
+    +disable(reason: String): void
+  }
+  class StudentProfile <<entity>> {
+    +id: UUID
+    +matricule: String
+    +status: StudentStatus
+  }
+  class TeacherProfile <<entity>> {
+    +id: UUID
+    +staffReference: String [0..1]
+    +status: TeacherStatus
+  }
+  class Role <<entity>> {
+    +id: UUID
+    +code: String
+  }
+  class Permission <<entity>> {
+    +id: UUID
+    +code: String
+    +action: String
+    +resource: String
+  }
+  class RoleAssignment <<entity>> {
+    +id: UUID
+    +validFrom: LocalDate
+    +validUntil: LocalDate [0..1]
+    +isActiveOn(date: LocalDate): boolean
+  }
+  class LoginSession <<entity>> {
+    +id: UUID
+    +openedAt: Instant
+    +expiresAt: Instant
+    +closedAt: Instant [0..1]
+    +close(at: Instant): void
+  }
+  class PasswordReset <<entity>> {
+    +id: UUID
+    +expiresAt: Instant
+    +usedAt: Instant [0..1]
+  }
+}
+package "Objets-valeurs et services métier" {
+  class ContactData <<value object>> {
+    +email: EmailAddress [0..1]
+    +phone: String [0..1]
+  }
+  class AccessContext <<value object>> {
+    +departmentId: UUID [0..1]
+    +classId: UUID [0..1]
+    +courseOfferingId: UUID [0..1]
+    +action: String
+    +resourceId: UUID [0..1]
+  }
+  class AccessDecision <<value object>> {
+    +allowed: boolean
+    +reasonCode: String
+  }
+  class AuthenticationService <<service>> {
+    +authenticate(login: String, password: String): SessionView
+    +requestPasswordReset(login: String): void
+    +resetPassword(token: String, password: String): void
+  }
+  class AuthorizationService <<service>> {
+    +authorize(accountId: UUID, context: AccessContext): AccessDecision
+  }
+  class SessionView <<DTO>> {
+    +accountId: UUID
+    +permittedWorkspaces: List<String>
+  }
+  enum AccountStatus {
+    PENDING
+    ACTIVE
+    DISABLED
+    LOCKED
+  }
+  enum StudentStatus {
+    ACTIVE
+    SUSPENDED
+    ALUMNI
+    ARCHIVED
+  }
+  enum TeacherStatus {
+    ACTIVE
+    INACTIVE
+  }
+}
+
+Person "1" -- "0..1" UserAccount
+Person "1" -- "0..1" StudentProfile
+Person "1" -- "0..1" TeacherProfile
+UserAccount "1" *-- "0..*" LoginSession
+UserAccount "1" *-- "0..*" PasswordReset
+UserAccount "1" -- "0..*" RoleAssignment
+Role "1" -- "0..*" RoleAssignment
+Role "1" -- "0..*" Permission : via RolePermission
+UserAccount ..> AuthenticationService
+AuthenticationService ..> SessionView
+AuthorizationService ..> AccessContext
+AuthorizationService ..> AccessDecision
+AccessContext ..> StudentProfile : périmètre résolu
+AccessContext ..> TeacherProfile : périmètre résolu
+@enduml

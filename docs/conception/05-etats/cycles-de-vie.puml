@@ -1,0 +1,173 @@
+@startuml
+title Cycle de vie d'une campagne de saisie des notes
+[*] --> PLANNED : créer [dates cohérentes]
+PLANNED --> OPEN : ouvrir [permission + affectations valides]
+OPEN --> CLOSED : échéance atteinte / fermeture autorisée
+OPEN --> CLOSED : fermer manuellement [motif + permission]
+CLOSED --> REOPENED : réouverture exceptionnelle [motif + autorité]
+REOPENED --> CLOSED : échéance exceptionnelle atteinte
+REOPENED --> CLOSED : fermeture anticipée [autorité]
+PLANNED --> CANCELLED : annuler [aucune soumission]
+OPEN --> CANCELLED : annuler [motif + autorité]
+CLOSED --> [*]
+CANCELLED --> [*]
+note right of REOPENED
+  La durée, l'approbation additionnelle et les
+  rôles habilités sont des règles à valider.
+  Toute transition est auditée.
+end note
+@enduml
+
+@startuml
+title Cycle de vie d'une note
+[*] --> DRAFT : saisie ou import non vérifié
+DRAFT --> SUBMITTED : soumettre [campagne ouverte]
+SUBMITTED --> UNDER_REVIEW : prise en charge habilitée
+UNDER_REVIEW --> VALIDATED : accepter [contrôles réussis]
+UNDER_REVIEW --> RETURNED : retourner [motif]
+RETURNED --> DRAFT : corriger [campagne ouverte ou exception]
+DRAFT --> REJECTED : rejeter [donnée invalide]
+VALIDATED --> DELIBERATED : inclure dans session autorisée
+DELIBERATED --> PUBLISHED : publier résultat associé
+PUBLISHED --> REVISED : correction exceptionnelle [motif + approbation]
+REVISED --> DELIBERATED : recalculer puis redélibérer si requis
+REVISED --> PUBLISHED : nouvelle version approuvée/publiée
+REJECTED --> [*]
+note right of PUBLISHED
+  Valeur publiée immuable. Toute correction
+  ajoute une révision liée à l'ancienne.
+  « Importée » est une provenance, pas un état de validation.
+end note
+@enduml
+
+@startuml
+title Cycle de vie d'un résultat
+[*] --> CALCULATED : calcul avec règles versionnées
+CALCULATED --> UNDER_DELIBERATION : ouvrir session de jury
+UNDER_DELIBERATION --> DELIBERATED : décision enregistrée
+DELIBERATED --> APPROVED : approbation selon délégation
+UNDER_DELIBERATION --> CALCULATED : correction demandée
+DELIBERATED --> CALCULATED : recalcul autorisé avant approbation
+APPROVED --> PUBLISHED : publication autorisée
+PUBLISHED --> SUPERSEDED : nouvelle version approuvée
+SUPERSEDED --> [*]
+PUBLISHED --> [*]
+note right of PUBLISHED
+  Les noms des approbateurs, les règles de quorum,
+  le secret du vote et les réouvertures de jury restent à valider.
+end note
+@enduml
+
+@startuml
+title Cycle de vie d'une demande étudiante
+[*] --> DRAFT : début de saisie
+DRAFT --> SUBMITTED : soumettre [champs requis]
+SUBMITTED --> WAITING : affecter au service
+WAITING --> IN_PROGRESS : prise en charge
+IN_PROGRESS --> INFO_REQUIRED : demander complément [motif]
+INFO_REQUIRED --> IN_PROGRESS : complément reçu [dans délai]
+IN_PROGRESS --> APPROVED : approuver [délégation]
+IN_PROGRESS --> REJECTED : rejeter [motif]
+APPROVED --> COMPLETED : exécution/délivrance confirmée
+IN_PROGRESS --> COMPLETED : traiter sans approbation distincte si règle le permet
+DRAFT --> CANCELLED : annuler par demandeur
+SUBMITTED --> CANCELLED : annuler [règle applicable]
+WAITING --> CANCELLED : annuler [règle applicable]
+COMPLETED --> [*]
+REJECTED --> [*]
+CANCELLED --> [*]
+note right of INFO_REQUIRED
+  Délais de réponse, transitions autorisées,
+  catégories et rôles destinataires sont à valider.
+  Chaque transition crée un RequestEvent.
+end note
+@enduml
+
+@startuml
+title Cycle de vie d'une réclamation de note
+[*] --> DRAFT : début
+DRAFT --> SUBMITTED : soumettre [résultat publié + période ouverte]
+SUBMITTED --> RECEIVED : recevabilité vérifiée
+RECEIVED --> UNDER_REVIEW : affecter à un responsable indépendant
+UNDER_REVIEW --> INFO_REQUIRED : complément demandé
+INFO_REQUIRED --> UNDER_REVIEW : complément reçu
+UNDER_REVIEW --> NO_CHANGE : décision motivée sans modification
+UNDER_REVIEW --> CORRECTION_PROPOSED : erreur confirmée
+CORRECTION_PROPOSED --> APPROVED : correction approuvée selon délégation
+APPROVED --> RESULT_REVISIONED : nouvelle révision du résultat créée
+NO_CHANGE --> CLOSED : notifier et clore
+RESULT_REVISIONED --> CLOSED : notifier et clore
+DRAFT --> CANCELLED : annulation permise
+CLOSED --> [*]
+CANCELLED --> [*]
+note right of CORRECTION_PROPOSED
+  La réclamation ne modifie jamais directement la note.
+  Une correction suit le workflow de révision et audit.
+end note
+@enduml
+
+@startuml
+title Cycle de vie d'un document officiel
+[*] --> PREPARED : demande ou génération
+PREPARED --> VERIFIED : dossier et données vérifiés
+VERIFIED --> APPROVED : approbation/signature habilitée
+APPROVED --> ISSUED : numéro attribué + émission tracée
+ISSUED --> REVOKED : erreur/irrégularité [motif + autorité]
+ISSUED --> EXPIRED : fin de validité si applicable
+PREPARED --> REJECTED : dossier invalide [motif]
+VERIFIED --> REJECTED : validation refusée [motif]
+REJECTED --> [*]
+REVOKED --> [*]
+EXPIRED --> [*]
+note right of ISSUED
+  Le document émis n'est pas supprimé. La vérification
+  publique divulgue seulement authenticité, type et statut
+  autorisés, sans données personnelles superflues.
+end note
+@enduml
+
+@startuml
+title Cycle de vie d'une inscription annuelle
+[*] --> DRAFT : créer inscription
+DRAFT --> SUBMITTED : soumettre
+SUBMITTED --> UNDER_REVIEW : vérification administrative
+UNDER_REVIEW --> INFO_REQUIRED : pièces à compléter
+INFO_REQUIRED --> UNDER_REVIEW : complément reçu
+UNDER_REVIEW --> ACTIVE : valider [conditions institutionnelles]
+UNDER_REVIEW --> REJECTED : rejeter [motif]
+ACTIVE --> SUSPENDED : suspendre [autorité + motif]
+SUSPENDED --> ACTIVE : réactiver [autorité]
+ACTIVE --> COMPLETED : fin d'année/parcours
+DRAFT --> CANCELLED : annuler
+SUBMITTED --> CANCELLED : annuler selon procédure
+REJECTED --> [*]
+CANCELLED --> [*]
+COMPLETED --> [*]
+note right of ACTIVE
+  Le changement de classe est une ClassPlacement
+  datée dans le parcours, et non une nouvelle
+  inscription/personne.
+  Conditions d'admission et paiement: à valider.
+end note
+@enduml
+
+@startuml
+title Cycle de vie d'un import historique
+[*] --> UPLOADED : dépôt sécurisé
+UPLOADED --> ANALYZING : contrôles de fichier
+ANALYZING --> PREVIEW_READY : parsing réussi
+ANALYZING --> REJECTED : fichier invalide/dangereux
+PREVIEW_READY --> NEEDS_CORRECTION : anomalies bloquantes ou ambiguïtés
+NEEDS_CORRECTION --> PREVIEW_READY : mapping/résolution corrigés
+PREVIEW_READY --> READY_FOR_VALIDATION : aucune anomalie bloquante
+READY_FOR_VALIDATION --> VALIDATED : responsable habilité confirme
+READY_FOR_VALIDATION --> REJECTED : rejet motivé
+VALIDATED --> INTEGRATED : intégration transactionnelle achevée
+INTEGRATED --> [*]
+REJECTED --> [*]
+note right of VALIDATED
+  Les données gardent lot, ligne source et état
+  de vérification. La validation technique du lot
+  ne vaut pas validation pédagogique d'une note.
+end note
+@enduml

@@ -1,0 +1,76 @@
+@startuml
+hide empty members
+skinparam classAttributeIconSize 0
+
+package "Identité et sécurité" {
+  class Person <<entity>>
+  class UserAccount <<entity>>
+  class RoleAssignment <<entity>>
+  class Role <<entity>>
+  class Permission <<entity>>
+}
+package "Scolarité" {
+  class StudentProfile <<entity>>
+  class AcademicEnrollment <<entity>>
+  class ClassPlacement <<entity>>
+  class CourseEnrollment <<entity>>
+  class AcademicClass <<entity>>
+  class ProgramVersion <<entity>>
+}
+package "Pédagogie" {
+  class CourseOffering <<entity>>
+  class TeachingAssignment <<entity>>
+  class Assessment <<entity>>
+}
+package "Notes et résultats" {
+  class GradeCampaign <<entity>>
+  class GradeSubmission <<entity>>
+  class GradeSubmissionLine <<entity>>
+  class GradeEntry <<entity>>
+  class GradeRevision <<entity>>
+  class AcademicResult <<entity>>
+  class Deliberation <<entity>>
+}
+package "Administration" {
+  class StudentRequest <<entity>>
+  class OfficialDocument <<entity>>
+  class AuditEvent <<entity>>
+}
+
+Person "1" -- "0..1" UserAccount
+Person "1" -- "0..1" StudentProfile
+UserAccount "1" -- "0..*" RoleAssignment
+RoleAssignment "*" --> "1" Role
+Role "*" -- "*" Permission : RolePermission
+StudentProfile "1" *-- "0..*" AcademicEnrollment
+AcademicEnrollment "1" *-- "1..*" ClassPlacement
+ClassPlacement "*" --> "1" AcademicClass
+AcademicClass "*" --> "1" ProgramVersion
+AcademicEnrollment "1" *-- "0..*" CourseEnrollment
+CourseEnrollment "*" --> "1" CourseOffering
+CourseOffering "1" *-- "0..*" Assessment
+CourseOffering "1" *-- "0..*" TeachingAssignment
+GradeCampaign "1" o-- "0..*" GradeSubmission
+GradeCampaign "1" -- "1..*" Assessment : couvre
+GradeSubmission "1" *-- "1..*" GradeSubmissionLine
+GradeSubmissionLine "*" --> "1" GradeEntry
+GradeSubmissionLine "*" --> "1" GradeRevision
+GradeEntry "1" *-- "1..*" GradeRevision
+GradeEntry "*" --> "1" Assessment
+GradeEntry "*" --> "1" CourseEnrollment
+Deliberation "1" o-- "0..*" AcademicResult
+AcademicResult "*" --> "1" AcademicEnrollment
+StudentProfile "1" -- "0..*" StudentRequest
+StudentProfile "1" -- "0..*" OfficialDocument
+UserAccount "1" --> "0..*" AuditEvent : acteur
+
+note right of RoleAssignment
+  Les permissions effectives proviennent du rôle,
+  de son affectation et du contexte d'accès.
+  La portée exacte est vérifiée par le service d'autorisation.
+end note
+note bottom of GradeRevision
+  Une révision officielle n'est jamais écrasée.
+  Publication, historique et provenance sont distincts.
+end note
+@enduml
