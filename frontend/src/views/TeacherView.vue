@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
+import eniLogo from '../assets/eni-abt-logo.png'
+import activiteCampus from '../assets/campus/activite-nettoyage-campus.jpg'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import {
   clearApiCredentials,
@@ -216,7 +218,7 @@ function disconnect() {
       </li>
       <li><RouterLink to="/">Espace départemental</RouterLink></li>
     </template>
-    <nav aria-label="Fil d’Ariane">
+    <nav v-if="authenticated" aria-label="Fil d’Ariane">
       <ol class="breadcrumb">
         <li class="breadcrumb-item"><RouterLink to="/">Accueil</RouterLink></li>
         <li class="breadcrumb-item active" aria-current="page">Espace enseignant</li>
@@ -224,28 +226,47 @@ function disconnect() {
     </nav>
 
     <section v-if="!authenticated" class="sky-login-page">
-      <div class="col-md-5 col-lg-4 mx-auto">
-        <div class="card">
-          <div class="form-title"><i class="fas fa-chalkboard-teacher me-2" />Espace enseignant</div>
-          <div class="card-body">
-            <p class="text-muted small">Connectez-vous avec le compte lié à votre fiche enseignant.</p>
-            <p v-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
-            <form @submit.prevent="connect">
-              <div class="mb-3">
-                <label class="form-label" for="teacher-login">Identifiant</label>
-                <input id="teacher-login" v-model="login" class="form-control" autocomplete="username" required />
-              </div>
-              <div class="mb-3">
-                <label class="form-label" for="teacher-password">Mot de passe</label>
-                <input id="teacher-password" v-model="password" class="form-control" type="password" autocomplete="current-password" required />
-              </div>
-              <button class="btn btn-primary w-100" type="submit" :disabled="loading">
-                {{ loading ? 'Vérification…' : 'Accéder à mon espace' }}
-              </button>
-            </form>
-            <p class="small text-center mt-3 mb-0">
-              <RouterLink to="/">Connexion départementale</RouterLink>
+      <div class="eni-auth-grid">
+        <aside class="eni-auth-showcase" aria-label="Présentation de l’espace enseignant">
+          <img class="eni-campus-photo" :src="activiteCampus" alt="Activité sur le campus de l’ENI-ABT" />
+          <div class="eni-auth-showcase-content">
+            <span class="eni-auth-kicker">ENI-ABT · Espace enseignant</span>
+            <h2>Enseignements &amp; évaluations</h2>
+            <p class="mb-0">
+              Consultez vos cours affectés, votre emploi du temps, saisissez les notes d’évaluation
+              et soumettez vos relevés pour vérification départementale.
             </p>
+          </div>
+          <div class="eni-auth-showcase-content small">
+            Les notes restent limitées à vos affectations pédagogiques et aux campagnes ouvertes.
+          </div>
+        </aside>
+        <div class="eni-auth-form-pane">
+          <div class="login-brand">
+            <img class="login-logo" :src="eniLogo" alt="Logo officiel de l’ENI-ABT" />
+          </div>
+          <div class="card">
+            <h1 class="form-title"><i class="fas fa-chalkboard-teacher me-2" aria-hidden="true" />Espace enseignant</h1>
+            <div class="card-body">
+              <p class="text-muted small">Connectez-vous avec le compte lié à votre fiche enseignant.</p>
+              <p v-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
+              <form @submit.prevent="connect">
+                <div class="mb-3">
+                  <label class="form-label" for="teacher-login">Identifiant</label>
+                  <input id="teacher-login" v-model="login" class="form-control" autocomplete="username" required />
+                </div>
+                <div class="mb-3">
+                  <label class="form-label" for="teacher-password">Mot de passe</label>
+                  <input id="teacher-password" v-model="password" class="form-control" type="password" autocomplete="current-password" required />
+                </div>
+                <button class="btn btn-primary w-100" type="submit" :disabled="loading">
+                  {{ loading ? 'Vérification…' : 'Accéder à mon espace' }}
+                </button>
+              </form>
+              <p class="small text-center mt-3 mb-0">
+                <RouterLink to="/">Connexion départementale</RouterLink>
+              </p>
+            </div>
           </div>
         </div>
       </div>

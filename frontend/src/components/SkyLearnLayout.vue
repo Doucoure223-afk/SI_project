@@ -67,6 +67,7 @@ onUnmounted(() => document.removeEventListener('click', onDocumentClick))
 
 <template>
   <div v-if="showNavigation !== false" class="sky-shell">
+    <a class="skip-link" href="#main-content">Aller au contenu principal</a>
     <div id="side-nav" :class="{ 'toggle-active': sidebarOpen }">
       <div class="main-menu">
         <div
@@ -74,9 +75,14 @@ onUnmounted(() => document.removeEventListener('click', onDocumentClick))
           :style="{ backgroundImage: `url(${dottedJpg})` }"
         >
           <div class="desktop-hide">
-            <div class="toggle-btn" role="button" tabindex="0" @click="closeSidebar" @keydown.enter="closeSidebar">
-              <i class="fas fa-times" />
-            </div>
+            <button
+              type="button"
+              class="toggle-btn btn btn-link p-1"
+              aria-label="Fermer le menu"
+              @click="closeSidebar"
+            >
+              <i class="fas fa-times" aria-hidden="true" />
+            </button>
           </div>
           <RouterLink class="brand-link" to="/" @click="closeSidebar">
             <img :src="eniLogo" width="210" alt="ENI-ABT" />
@@ -110,9 +116,8 @@ onUnmounted(() => document.removeEventListener('click', onDocumentClick))
 
       <footer class="card-footer">
         <div class="col-12">
-          <p class="small m-0">
-            Consultez notre <a href="#">Confidentialité</a> et nos <a href="#">Conditions d’utilisation</a>.
-            <br />ENI-ABT &copy; {{ new Date().getFullYear() }}
+          <p class="small m-0 text-muted">
+            ENI-ABT — Système d’Information Académique &copy; {{ new Date().getFullYear() }}
           </p>
         </div>
       </footer>
@@ -122,9 +127,14 @@ onUnmounted(() => document.removeEventListener('click', onDocumentClick))
       <div id="top-navbar" class="py-1" :class="{ 'toggle-active': sidebarOpen }">
         <div class="container-fluid px-3">
           <div class="nav-wrapper">
-            <div class="toggle-btn" role="button" tabindex="0" aria-label="Ouvrir le menu" @click="toggleSidebar" @keydown.enter="toggleSidebar">
-              <i class="fas fa-bars" />
-            </div>
+            <button
+              type="button"
+              class="toggle-btn btn btn-link p-1"
+              aria-label="Ouvrir ou fermer le menu"
+              @click="toggleSidebar"
+            >
+              <i class="fas fa-bars" aria-hidden="true" />
+            </button>
 
             <form class="form-header" @submit="onSearchSubmit">
               <input
@@ -178,9 +188,9 @@ onUnmounted(() => document.removeEventListener('click', onDocumentClick))
         </div>
       </div>
 
-      <div class="container-fluid" id="main-content">
+      <main class="container-fluid" id="main-content" tabindex="-1">
         <slot />
-      </div>
+      </main>
     </div>
   </div>
   <main v-else class="sky-auth-shell">
