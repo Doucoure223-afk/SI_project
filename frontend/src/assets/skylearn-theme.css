@@ -1,11 +1,20 @@
-/* Thème aligné sur SkyLearn (sidebar blanche, topbar, cards, Rubik) */
+/* Design tokens institutionnels ENI-ABT & mise en page */
 
 :root {
+  --eni-navy: #163a5f;
+  --eni-navy-strong: #0f2944;
+  --eni-gold: #c99a2e;
+  --eni-surface: #ffffff;
+  --eni-bg: #f4f6f9;
+  --eni-border: #d9e1ea;
+  --eni-text: #1e293b;
+  --eni-muted: #475569;
+  --eni-focus: #0b5ed7;
   --primary: #f8d270;
-  --sky-bg: #f3f2f2;
+  --sky-bg: var(--eni-bg);
   --sky-sidebar-width: 300px;
   --sky-topbar-height: 65px;
-  --bs-primary: #0d6efd;
+  --bs-primary: var(--eni-navy);
 }
 
 *,
@@ -15,7 +24,39 @@ body {
 
 body {
   background-color: var(--sky-bg);
-  color: #333;
+  color: var(--eni-text);
+}
+
+:focus-visible {
+  outline: 3px solid var(--eni-focus);
+  outline-offset: 2px;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0.5rem;
+  z-index: 999;
+  background: var(--eni-navy-strong);
+  color: #fff;
+  padding: 0.5rem 1rem;
+  border-radius: 0.25rem;
+  font-weight: 500;
+}
+
+.skip-link:focus {
+  left: 0.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 ::selection {
@@ -424,7 +465,7 @@ a:hover {
   border-top: 1px solid #6c757d;
 }
 
-/* ========== Login (style SkyLearn registration) ========== */
+/* ========== Login institutionnel ENI-ABT ========== */
 .sky-login-page {
   min-height: 100vh;
   display: flex;
@@ -433,26 +474,113 @@ a:hover {
   padding: 2rem 1rem;
 }
 
+.eni-auth-grid {
+  width: min(980px, 100%);
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  background: var(--eni-surface);
+  border: 1px solid var(--eni-border);
+  border-radius: 0.5rem;
+  overflow: hidden;
+  box-shadow: 0 10px 30px rgba(15, 41, 68, 0.08);
+}
+
+.eni-auth-showcase {
+  position: relative;
+  min-height: 440px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 2rem;
+  color: #fff;
+  background-color: var(--eni-navy-strong);
+}
+
+.eni-auth-showcase img.eni-campus-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.34;
+}
+
+.eni-auth-showcase-content {
+  position: relative;
+  z-index: 1;
+}
+
+.eni-auth-kicker {
+  display: inline-block;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.25rem 0.6rem;
+  border-radius: 0.25rem;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  margin-bottom: 1rem;
+}
+
+.eni-auth-showcase h2 {
+  font-size: 1.45rem;
+  font-weight: 600;
+  line-height: 1.3;
+  margin-bottom: 0.75rem;
+}
+
+.eni-auth-showcase p {
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.eni-auth-form-pane {
+  padding: 2rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
 .sky-login-page .card {
-  border: 0;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+  border: 1px solid var(--eni-border);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
 }
 
 .sky-login-page .form-title {
-  background: #f8f9fa;
+  background: #f8fafc;
   padding: 1rem 1.25rem;
   font-weight: 600;
-  border-bottom: 1px solid #eee;
+  border-bottom: 1px solid var(--eni-border);
+  font-size: 1.05rem;
+  margin: 0;
+  color: var(--eni-navy-strong);
 }
 
 .sky-login-page .login-brand {
   text-align: center;
-  margin-bottom: 1.5rem;
+  margin-bottom: 1.25rem;
 }
 
 .sky-login-page .login-brand img {
-  max-width: 180px;
+  max-width: 140px;
   height: auto;
+}
+
+@media (max-width: 900px) {
+  .eni-auth-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .eni-auth-showcase {
+    min-height: 220px;
+    padding: 1.5rem;
+  }
+
+  .eni-auth-form-pane {
+    padding: 1.5rem;
+  }
 }
 
 /* ========== Dialogs ========== */

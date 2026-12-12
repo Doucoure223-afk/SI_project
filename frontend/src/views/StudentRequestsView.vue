@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import eniLogo from '../assets/eni-abt-logo.png'
+import conferenceCampus from '../assets/campus/conference-eni-abt.jpg'
 import {
   clearApiCredentials,
   setApiCredentials,
@@ -306,27 +307,43 @@ function statusLabel(status: string) {
     <p v-if="message" class="alert alert-success py-2" role="status">{{ message }}</p>
 
     <section v-if="!connected" class="sky-login-page">
-      <div class="col-md-5 col-lg-4 mx-auto">
-        <div class="login-brand">
-          <img class="login-logo" :src="eniLogo" alt="Logo officiel de l’ENI-ABT" />
-        </div>
-        <form class="card" @submit.prevent="connect">
-          <div class="form-title"><i class="fas fa-lock me-2" />Connexion étudiant</div>
-          <div class="card-body">
-            <p class="small text-muted">Utilisez les identifiants remis par l’administration.</p>
-            <label class="form-label" for="student-login">Identifiant</label>
-            <input id="student-login" v-model="login" class="form-control mb-3" autocomplete="username" required />
-            <label class="form-label" for="student-password">Mot de passe</label>
-            <input id="student-password" v-model="password" class="form-control mb-3" type="password" autocomplete="current-password" required />
-            <button class="btn btn-primary w-100" type="submit" :disabled="loading">
-              {{ loading ? 'Connexion…' : 'Se connecter' }}
-            </button>
-            <p class="small text-center mt-3 mb-0">
-              Vous êtes chef de département ?
-              <RouterLink to="/">Accéder à la connexion départementale</RouterLink>
+      <div class="eni-auth-grid">
+        <aside class="eni-auth-showcase" aria-label="Présentation de l’espace étudiant">
+          <img class="eni-campus-photo" :src="conferenceCampus" alt="Conférence académique à l’ENI-ABT" />
+          <div class="eni-auth-showcase-content">
+            <span class="eni-auth-kicker">ENI-ABT · Espace étudiant</span>
+            <h2>Suivi de scolarité &amp; démarches</h2>
+            <p class="mb-0">
+              Consultez vos annonces départementales, votre emploi du temps confirmé, vos résultats publiés
+              et déposez vos demandes ou réclamations avec suivi en ligne.
             </p>
           </div>
-        </form>
+          <div class="eni-auth-showcase-content small">
+            Les relevés consultés en ligne sont informatifs ; seuls les résultats publiés par votre département sont affichés.
+          </div>
+        </aside>
+        <div class="eni-auth-form-pane">
+          <div class="login-brand">
+            <img class="login-logo" :src="eniLogo" alt="Logo officiel de l’ENI-ABT" />
+          </div>
+          <form class="card" @submit.prevent="connect">
+            <h1 class="form-title"><i class="fas fa-lock me-2" aria-hidden="true" />Connexion étudiant</h1>
+            <div class="card-body">
+              <p class="small text-muted">Utilisez les identifiants remis par l’administration.</p>
+              <label class="form-label" for="student-login">Identifiant</label>
+              <input id="student-login" v-model="login" class="form-control mb-3" autocomplete="username" required />
+              <label class="form-label" for="student-password">Mot de passe</label>
+              <input id="student-password" v-model="password" class="form-control mb-3" type="password" autocomplete="current-password" required />
+              <button class="btn btn-primary w-100" type="submit" :disabled="loading">
+                {{ loading ? 'Connexion…' : 'Se connecter' }}
+              </button>
+              <p class="small text-center mt-3 mb-0">
+                Vous êtes chef de département ?
+                <RouterLink to="/">Accéder à la connexion départementale</RouterLink>
+              </p>
+            </div>
+          </form>
+        </div>
       </div>
     </section>
 

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, RouterLinkStub } from '@vue/test-utils'
 import HomeView from '../HomeView.vue'
 
 describe('HomeView', () => {
   it('identifies the demo data and filters the agenda', async () => {
-    const wrapper = mount(HomeView)
+    const wrapper = mount(HomeView, { global: { stubs: { RouterLink: RouterLinkStub } } })
 
     expect(wrapper.text()).toContain('Apprenants inscrits')
     expect(wrapper.text()).toContain('Données de démonstration')
@@ -17,7 +17,7 @@ describe('HomeView', () => {
   })
 
   it('shows a clear message when the agenda search has no match', async () => {
-    const wrapper = mount(HomeView)
+    const wrapper = mount(HomeView, { global: { stubs: { RouterLink: RouterLinkStub } } })
 
     await wrapper.get('input[aria-label="Recherche rapide"]').setValue('introuvable')
 
