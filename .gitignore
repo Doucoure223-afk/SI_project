@@ -13,6 +13,7 @@ coverage/
 .env
 .env.*
 !.env.example
+.local/
 
 # IDE and operating system
 .idea/
