@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
+import PageHeader from '../components/ui/PageHeader.vue'
+import StateNotice from '../components/ui/StateNotice.vue'
 </script>
 
 <template>
   <SkyLearnLayout
     role-label="Administration"
+    :roles="['ADMIN']"
     user-label="AD"
     user-subtitle="Préparation des imports historiques"
   >
@@ -22,20 +25,16 @@ import SkyLearnLayout from '../components/SkyLearnLayout.vue'
       </ol>
     </nav>
 
-    <div class="d-flex justify-content-between align-items-center mb-3">
-      <h1 class="title-1 mb-0">Imports historiques</h1>
-      <RouterLink class="btn btn-outline-secondary btn-sm" to="/administration">← Administration</RouterLink>
-    </div>
+    <PageHeader title="Imports historiques" subtitle="Espace préparatoire réservé au lot CSV/XLSX">
+      <template #actions>
+        <RouterLink class="btn btn-outline-secondary btn-sm" to="/administration">← Administration</RouterLink>
+      </template>
+    </PageHeader>
 
-    <section class="sky-panel" aria-live="polite">
-      <h2 class="h5">Menu préparatoire</h2>
-      <p class="mb-2">L’écran d’import est réservé à la prochaine étape de développement. Aucune donnée n’est actuellement prévisualisée ou intégrée depuis cette page.</p>
-      <p class="small text-muted mb-0">
-        Le périmètre prévu comprend les dossiers étudiants, inscriptions et groupes, notes et résultats,
-        référentiels et maquettes, ainsi que les emplois du temps. Le flux CSV/XLSX, le mapping des colonnes,
-        le contrôle des doublons et la validation finale seront ajoutés après cadrage des fichiers sources
-        et des permissions.
-      </p>
-    </section>
+    <StateNotice
+      kind="empty"
+      title="Menu préparatoire"
+      message="L’écran d’import est réservé à une prochaine étape de développement. Aucune donnée n’est prévisualisée ou importée depuis cette page."
+    />
   </SkyLearnLayout>
 </template>
