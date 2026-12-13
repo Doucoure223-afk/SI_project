@@ -2,11 +2,13 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { clearApiCredentials } from '../services/api'
+import { navigationForRoles, type RoleCode } from '../config/navigation'
 import eniLogo from '../assets/eni-abt-logo.png'
 import dottedJpg from '../assets/skylearn/dotted.jpg'
 
-defineProps<{
+const props = defineProps<{
   roleLabel?: string
+  roles?: readonly RoleCode[]
   userLabel?: string
   userSubtitle?: string
   searchPlaceholder?: string
@@ -25,9 +27,7 @@ const route = useRoute()
 const sidebarOpen = ref(false)
 const profileOpen = ref(false)
 
-const otherLinks = [
-  { label: 'Paramètres du compte', icon: 'fas fa-cogs', to: '/administration' },
-] as const
+const roleNavItems = computed(() => navigationForRoles(props.roles ?? []))
 
 const activePath = computed(() => route.name?.toString() ?? '')
 
@@ -94,21 +94,11 @@ onUnmounted(() => document.removeEventListener('click', onDocumentClick))
 
         <ul>
           <slot name="navigation" :close-sidebar="closeSidebar">
-            <li :class="{ active: isActive(['home']) }">
-              <RouterLink to="/" @click="closeSidebar"><i class="fas fa-tachometer-alt" />Tableau de bord</RouterLink>
+            <li v-for="item in roleNavItems" :key="item.id" :class="{ active: route.path === item.to }">
+              <RouterLink :to="item.to" @click="closeSidebar"><i :class="item.icon" aria-hidden="true" />{{ item.label }}</RouterLink>
             </li>
-            <li :class="{ active: isActive(['operations']) }">
-              <RouterLink to="/operations" @click="closeSidebar"><i class="fas fa-tasks" />Opérations</RouterLink>
-            </li>
-            <li :class="{ active: isActive(['student-requests']) }">
-              <RouterLink to="/etudiant/demandes" @click="closeSidebar"><i class="fas fa-envelope-open-text" />Espace étudiant</RouterLink>
-            </li>
-            <li :class="{ active: isActive(['administration']) }">
-              <RouterLink to="/administration" @click="closeSidebar"><i class="fas fa-user-tie" />Administration</RouterLink>
-            </li>
-            <p class="others-label">&rarr; Autres</p>
-            <li v-for="link in otherLinks" :key="link.label">
-              <RouterLink :to="link.to" @click="closeSidebar"><i :class="link.icon" />{{ link.label }}</RouterLink>
+            <li v-if="!roleNavItems.length" :class="{ active: isActive(['home']) }">
+              <RouterLink to="/" @click="closeSidebar"><i class="fas fa-tachometer-alt" aria-hidden="true" />Espace départemental</RouterLink>
             </li>
           </slot>
         </ul>
@@ -151,30 +141,32 @@ onUnmounted(() => document.removeEventListener('click', onDocumentClick))
               </button>
             </form>
 
-            <div class="dropdown sky-profile-dropdown">
-              <div
+            <div class="dropdown sky-profile-dropdown ms-auto">
+              <button
+                type="button"
                 class="avatar border border-2"
-                role="button"
-                tabindex="0"
+                aria-label="Menu utilisateur"
                 :aria-expanded="profileOpen"
                 @click.stop="profileOpen = !profileOpen"
-                @keydown.enter.stop="profileOpen = !profileOpen"
               >
                 <span>{{ (userLabel ?? 'AD').slice(0, 2).toUpperCase() }}</span>
-              </div>
-              <div v-show="profileOpen" class="dropdown-menu dropdown-menu-end show" style="position: absolute; right: 0; top: 110%">
+              </button>
+              <div v-show="profileOpen" class="dropdown-menu dropdown-menu-end show" style="position: absolute; right: 0; left: auto; top: 100%; margin-top: 0.35rem">
                 <div class="d-flex flex-column align-items-center px-3">
                   <div class="avatar avatar-md border mb-2">
                     <span>{{ (userLabel ?? 'AD').slice(0, 2).toUpperCase() }}</span>
                   </div>
                   <p class="small text-muted text-center mb-0">{{ userSubtitle ?? 'Session locale' }}</p>
                 </div>
-                <hr />
-                <RouterLink class="dropdown-item" to="/administration" @click="profileOpen = false">
-                  <i class="fas fa-user-tie me-2" />Administration
-                </RouterLink>
-                <RouterLink class="dropdown-item" to="/" @click="profileOpen = false">
-                  <i class="fas fa-user me-2" />Tableau de bord
+                <hr v-if="roleNavItems.length" />
+                <RouterLink
+                  v-for="item in roleNavItems"
+                  :key="`dd-${item.id}`"
+                  class="dropdown-item"
+                  :to="item.to"
+                  @click="profileOpen = false"
+                >
+                  <i :class="`${item.icon} me-2`" aria-hidden="true" />{{ item.label }}
                 </RouterLink>
                 <hr />
                 <div class="d-flex justify-content-center pb-2">

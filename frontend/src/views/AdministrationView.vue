@@ -262,38 +262,43 @@ onMounted(() => undefined)
     user-subtitle="Panneau d’administration"
     v-model:search-model="search"
     search-placeholder="Rechercher dans les données"
-    logout-to="/"
+    :show-navigation="authenticated"
+    :roles="['ADMIN']"
+    logout-to="/administration"
     @logout="disconnect"
   >
     <template #navigation="{ closeSidebar }">
-      <li><RouterLink to="/" @click="closeSidebar"><i class="fas fa-tachometer-alt" />Tableau de bord</RouterLink></li>
-      <li><RouterLink to="/operations" @click="closeSidebar"><i class="fas fa-tasks" />Opérations</RouterLink></li>
-      <li><RouterLink to="/etudiant/demandes" @click="closeSidebar"><i class="fas fa-envelope-open-text" />Espace étudiant</RouterLink></li>
-      <li class="active"><RouterLink to="/administration" @click="closeSidebar"><i class="fas fa-user-tie" />Administration</RouterLink></li>
-      <li><RouterLink to="/administration/imports-historiques" @click="closeSidebar"><i class="fas fa-file-import" />Imports historiques</RouterLink></li>
+      <li class="active"><RouterLink to="/administration" @click="closeSidebar"><i class="fas fa-user-tie" aria-hidden="true" />Administration</RouterLink></li>
+      <li><RouterLink to="/administration/imports-historiques" @click="closeSidebar"><i class="fas fa-file-import" aria-hidden="true" />Imports historiques</RouterLink></li>
+      <li><RouterLink to="/" @click="closeSidebar"><i class="fas fa-tachometer-alt" aria-hidden="true" />Espace départemental</RouterLink></li>
     </template>
 
-    <nav style="--bs-breadcrumb-divider: '>'" aria-label="breadcrumb">
+    <nav v-if="authenticated" style="--bs-breadcrumb-divider: '>'" aria-label="breadcrumb">
       <ol class="breadcrumb">
         <li class="breadcrumb-item"><RouterLink to="/">Accueil</RouterLink></li>
         <li class="breadcrumb-item active" aria-current="page">Administration</li>
       </ol>
     </nav>
 
-    <div class="d-flex justify-content-between align-items-center mb-3">
-      <h1 class="title-1 mb-0">Admin Panel</h1>
-      <RouterLink class="btn btn-outline-secondary btn-sm" to="/">← Tableau de bord</RouterLink>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <h1 class="title-1 mb-0">Administration SI ENI-ABT</h1>
+      <div class="d-flex align-items-center gap-2">
+        <RouterLink class="btn btn-outline-secondary btn-sm" to="/">← Espace départemental</RouterLink>
+        <button v-if="authenticated" type="button" class="btn btn-outline-danger btn-sm" @click="disconnect">
+          Se déconnecter
+        </button>
+      </div>
     </div>
-    <p class="text-muted">Gestion centralisée des entités du dictionnaire de données.</p>
+    <p class="text-muted">Gestion centralisée des comptes, mandats et référentiels du dictionnaire de données.</p>
 
     <form v-if="!authenticated" class="row g-3 align-items-end sky-panel mb-3" style="max-width: 720px" @submit.prevent="connect">
       <div class="col-md-4">
-        <label class="form-label">Identifiant</label>
-        <input v-model="login" class="form-control" autocomplete="username" />
+        <label class="form-label" for="admin-login">Identifiant</label>
+        <input id="admin-login" v-model="login" class="form-control" autocomplete="username" />
       </div>
       <div class="col-md-4">
-        <label class="form-label">Mot de passe</label>
-        <input v-model="password" class="form-control" type="password" autocomplete="current-password" />
+        <label class="form-label" for="admin-password">Mot de passe</label>
+        <input id="admin-password" v-model="password" class="form-control" type="password" autocomplete="current-password" />
       </div>
       <div class="col-md-4">
         <button class="btn btn-primary w-100" type="submit">Ouvrir l’administration</button>
