@@ -617,7 +617,7 @@ onMounted(loadDepartments)
       </section>
 
       <footer v-if="activeSidebarItem === 'dashboard' || activeSidebarItem === 'assignments'" class="text-center text-muted small mt-4">
-        © {{ new Date().getFullYear() }} ENI-ABT · Interface alignée sur SkyLearn
+        © {{ new Date().getFullYear() }} ENI-ABT · Système d’Information Académique
       </footer>
     </template>
 

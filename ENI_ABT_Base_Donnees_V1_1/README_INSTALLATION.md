@@ -1,5 +1,7 @@
 # SI ENI-ABT — Base de données PostgreSQL V1.1
 
+> **Attention (base runtime) :** Le backend Spring Boot actif utilise la base **`eniabt_si`** gérée par Flyway (`backend/src/main/resources/db/migration/`). Ce dossier (`eni_abt`) est une référence de conception V4.1 autonome : **ne jamais l'exécuter sur la base `eniabt_si`**.
+
 **Statut :** première base consolidée proposée aux équipes, à tester et à faire valider.  
 **Date :** 02 décembre 2026  
 **Cible :** PostgreSQL 18.x (compatibilité minimale visée : PostgreSQL 15).
