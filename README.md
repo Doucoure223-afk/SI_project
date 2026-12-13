@@ -8,7 +8,8 @@ historique conservé dans `SkyLearn/`.
 - Backend : Java 25, Spring Boot 4.2.0, Spring Security, Spring Data JPA,
   Flyway, PostgreSQL, OpenAPI et Actuator.
 - Frontend : Vue 3, TypeScript, Vue Router, Pinia, Vitest, ESLint et Prettier.
-- Base de développement : PostgreSQL 18 dans Docker Compose.
+- Base de développement : PostgreSQL 18 dans Docker Compose (base runtime canonique : `eniabt_si`, utilisateur applicatif : `eniabt_app`, gérée par Flyway dans le schéma `public`).
+- Le dossier `ENI_ABT_Base_Donnees_V1_1/` (`eni_abt`) est une référence de conception V4.1 autonome : ne jamais l'exécuter dans la base `eniabt_si` gérée par Flyway.
 
 Les versions doivent être revalidées au début des déploiements et maintenues
 sur des versions supportées. PostgreSQL est la source de vérité; Redis ou

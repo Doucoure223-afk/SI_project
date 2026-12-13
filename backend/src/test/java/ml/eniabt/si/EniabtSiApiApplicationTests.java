@@ -939,6 +939,18 @@ class EniabtSiApiApplicationTests {
 				.andExpect(jsonPath("$[0].commentaire_decision").value("Erreur de saisie confirmée."));
 	}
 
+	@Test
+	void establishmentIdentityIsEniAbtBamako() {
+		String nom = jdbc.queryForObject(
+				"select nom from etablissement where code = 'ENI-ABT'",
+				String.class);
+		org.junit.jupiter.api.Assertions.assertEquals(
+				"École Nationale d'Ingénieurs Abderhamane Baba Touré",
+				nom);
+		org.junit.jupiter.api.Assertions.assertFalse(nom.toLowerCase().contains("abidjan"));
+		org.junit.jupiter.api.Assertions.assertFalse(nom.toLowerCase().contains("bingerville"));
+	}
+
 	private void insertValidatedGrade(
 			UUID evaluationId, UUID assignmentId, UUID typeId, UUID enrollmentCourseId,
 			String label, String session, String value) {
