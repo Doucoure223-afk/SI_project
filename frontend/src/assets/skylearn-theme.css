@@ -10,6 +10,14 @@
   --eni-text: #1e293b;
   --eni-muted: #475569;
   --eni-focus: #0b5ed7;
+  --eni-success: #157347;
+  --eni-success-bg: #e8f5ee;
+  --eni-warn: #9a6700;
+  --eni-warn-bg: #fef7e6;
+  --eni-danger: #b02a37;
+  --eni-danger-bg: #fbeaea;
+  --eni-info: #0c5460;
+  --eni-info-bg: #e7f3f8;
   --primary: #f8d270;
   --sky-bg: var(--eni-bg);
   --sky-sidebar-width: 300px;
@@ -204,11 +212,13 @@ a:hover {
 }
 
 #main {
-  padding-top: var(--sky-topbar-height);
+  display: flex;
+  flex-direction: column;
+  padding-top: 0;
   padding-bottom: 3rem;
   padding-left: var(--sky-sidebar-width);
   min-height: 100vh;
-  transition: 0.5s;
+  transition: 0.3s;
   background: var(--sky-bg);
 }
 
@@ -217,38 +227,25 @@ a:hover {
 }
 
 #main-content {
-  padding: 1rem 1.25rem 2rem;
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 1.25rem 1.5rem 2rem;
 }
 
 #top-navbar {
-  position: fixed;
+  position: sticky;
   top: 0;
-  right: 0;
-  left: var(--sky-sidebar-width);
   z-index: 90;
   background: #f5f5f5;
   box-shadow: 0 2px 5px 0 rgba(0, 0, 0, 0.1);
   transition: 0.3s;
-  padding: 0.35rem 0;
-}
-
-#top-navbar.toggle-active {
-  left: 0;
-}
-
-@media (min-width: 1151px) {
-  #main.toggle-active {
-    padding-left: 0;
-  }
-
-  #top-navbar.toggle-active {
-    left: 0;
-  }
+  padding: 0.5rem 0;
 }
 
 #top-navbar .nav-wrapper {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: space-between;
   align-items: center;
   gap: 0.75rem;
@@ -267,8 +264,9 @@ a:hover {
 
 #top-navbar .form-header {
   display: flex;
-  flex: 0.8;
-  min-width: 220px;
+  flex: 1;
+  max-width: 440px;
+  min-width: 0;
 }
 
 #top-navbar .form-header .form-control {
@@ -487,7 +485,7 @@ a:hover {
 
 .eni-auth-showcase {
   position: relative;
-  min-height: 440px;
+  min-height: 360px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -672,13 +670,14 @@ a:hover {
 }
 
 @media (max-width: 800px) {
-  #main {
-    padding-top: 115px;
+  #top-navbar .nav-wrapper {
+    flex-wrap: wrap;
   }
 
   #top-navbar .nav-wrapper .form-header {
     order: 2;
     width: 100%;
+    max-width: none;
     flex: 1 1 100%;
   }
 
@@ -693,4 +692,54 @@ a:hover {
   .dialog-form {
     grid-template-columns: 1fr;
   }
+}
+
+/* ========== Primitives UI partagées (UX-04) ========== */
+select.form-select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+}
+
+.eni-badge {
+  display: inline-block;
+  padding: 0.2rem 0.55rem;
+  border-radius: 0.25rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.eni-badge-success {
+  color: var(--eni-success);
+  background: var(--eni-success-bg);
+}
+
+.eni-badge-warn {
+  color: var(--eni-warn);
+  background: var(--eni-warn-bg);
+}
+
+.eni-badge-danger {
+  color: var(--eni-danger);
+  background: var(--eni-danger-bg);
+}
+
+.eni-badge-info {
+  color: var(--eni-info);
+  background: var(--eni-info-bg);
+}
+
+.eni-state-notice {
+  padding: 1rem 1.25rem;
+  border-radius: 0.35rem;
+  border: 1px solid var(--eni-border);
+  background: var(--eni-surface);
+}
+
+.eni-state-error,
+.eni-state-forbidden {
+  border-color: #f1aeb5;
+  background: var(--eni-danger-bg);
+  color: var(--eni-danger);
 }
