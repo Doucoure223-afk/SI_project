@@ -3,6 +3,7 @@ import { computed, reactive, ref } from 'vue'
 import eniLogo from '../assets/eni-abt-logo.png'
 import activiteCampus from '../assets/campus/activite-nettoyage-campus.jpg'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
+import PageHeader from '../components/ui/PageHeader.vue'
 import {
   clearApiCredentials,
   setApiCredentials,
@@ -161,6 +162,15 @@ async function saveGrades() {
 
 async function submitGrades() {
   if (!await saveGrades()) return
+  const filledCount = gradeRows.value.filter((row) => {
+    const draft = gradeDrafts[row.inscription_ec_id]
+    return draft && (draft.score !== null || draft.absenceStatus !== 'AUCUNE')
+  }).length
+  if (typeof window !== 'undefined' && !window.confirm(
+    `Confirmer la soumission de ${filledCount} ligne(s) renseignée(s) sur ${gradeRows.value.length} au chef de département ?`,
+  )) {
+    return
+  }
   saving.value = true
   try {
     const result = await teacherPortalApi.submitGrades(selectedEvaluationId.value)
@@ -199,6 +209,7 @@ function disconnect() {
 <template>
   <SkyLearnLayout
     role-label="Enseignant"
+    :roles="['ENSEIGNANT']"
     :user-label="profile?.login ?? 'EN'"
     :user-subtitle="profile ? `${profile.prenoms} ${profile.nom}` : 'Connexion requise'"
     search-placeholder="Rechercher dans mon espace"
@@ -273,14 +284,15 @@ function disconnect() {
     </section>
 
     <template v-else>
-      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-        <div>
-          <p class="eyebrow mb-1">Espace enseignant</p>
-          <h1 class="title-1 mb-0">Bonjour {{ profile?.prenoms }} {{ profile?.nom }}</h1>
-          <p class="small text-muted mb-0">{{ profile?.code }} · cours, emploi du temps et notes</p>
-        </div>
-        <button class="btn btn-outline-secondary btn-sm" type="button" :disabled="loading" @click="loadWorkspace">Actualiser</button>
-      </div>
+      <PageHeader
+        :title="`Bonjour ${profile?.prenoms ?? ''} ${profile?.nom ?? ''}`.trim()"
+        :subtitle="`${profile?.code ?? ''} · cours, emploi du temps et notes`"
+      >
+        <template #actions>
+          <button class="btn btn-outline-secondary btn-sm" type="button" :disabled="loading" @click="loadWorkspace">Actualiser</button>
+          <button class="btn btn-outline-danger btn-sm" type="button" @click="disconnect">Se déconnecter</button>
+        </template>
+      </PageHeader>
 
       <p v-if="error" class="alert alert-danger py-2" role="alert">{{ error }}</p>
       <p v-if="notice" class="alert alert-success py-2" role="status">{{ notice }}</p>

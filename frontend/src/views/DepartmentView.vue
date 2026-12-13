@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import eniLogo from '../assets/eni-abt-logo.png'
 import courInterieure from '../assets/campus/cour-interieure-campus.jpg'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
+import StatusBadge from '../components/ui/StatusBadge.vue'
 import DepartmentWorkflowHub from '../components/DepartmentWorkflowHub.vue'
 import DepartmentEnrollmentHub from '../components/DepartmentEnrollmentHub.vue'
 import {
@@ -227,6 +228,7 @@ onMounted(loadDepartments)
 <template>
   <SkyLearnLayout
     :show-navigation="authenticated"
+    :roles="['RESPONSABLE_DEPARTEMENT', 'ENSEIGNANT']"
     v-model:search-model="search"
     :role-label="authenticated ? overview?.roleLabel ?? 'Utilisateur autorisé' : 'Invité'"
     :user-label="authenticated ? login : 'EN'"
@@ -286,6 +288,12 @@ onMounted(loadDepartments)
         <a href="#department-workflow-panel" @click.prevent="activeSidebarItem = 'reports'; activeWorkflowModule = 'reports'; closeSidebar()">
           <i class="fas fa-chart-bar" />Rapports
         </a>
+      </li>
+      <p class="others-label">Autres espaces</p>
+      <li>
+        <RouterLink to="/enseignant" @click="closeSidebar">
+          <i class="fas fa-user-check" aria-hidden="true" />Espace enseignant
+        </RouterLink>
       </li>
     </template>
 
@@ -514,9 +522,7 @@ onMounted(loadDepartments)
                     <td>{{ programme.version }}</td>
                     <td>{{ programme.course_units }}</td>
                     <td>
-                      <span class="status-badge" :class="{ 'status-active': programme.status === 'ACTIF' }">
-                        {{ programme.status }}
-                      </span>
+                      <StatusBadge :status="programme.status" />
                     </td>
                     <td>
                       <button

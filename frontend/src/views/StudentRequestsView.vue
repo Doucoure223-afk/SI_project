@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
+import PageHeader from '../components/ui/PageHeader.vue'
 import eniLogo from '../assets/eni-abt-logo.png'
 import conferenceCampus from '../assets/campus/conference-eni-abt.jpg'
 import {
@@ -273,6 +274,7 @@ function statusLabel(status: string) {
 <template>
   <SkyLearnLayout
     :show-navigation="connected"
+    :roles="['ETUDIANT']"
     logout-to="/etudiant/demandes"
     @logout="disconnect"
     role-label="Espace étudiant"
@@ -286,12 +288,17 @@ function statusLabel(status: string) {
       </ol>
     </nav>
 
-    <div v-if="connected" class="d-flex justify-content-between align-items-center mb-3">
-      <h1 class="title-1 mb-0">Espace étudiant</h1>
-      <button v-if="connected" class="btn btn-outline-secondary btn-sm" type="button" @click="disconnect">
-        Se déconnecter
-      </button>
-    </div>
+    <PageHeader
+      v-if="connected"
+      title="Espace étudiant"
+      subtitle="Demandes, emploi du temps confirmé et résultats publiés (non officiels en ligne)"
+    >
+      <template #actions>
+        <button class="btn btn-outline-danger btn-sm" type="button" @click="disconnect">
+          Se déconnecter
+        </button>
+      </template>
+    </PageHeader>
     <nav v-if="connected" class="student-portal-nav mb-3" aria-label="Navigation étudiant">
       <button
         v-for="item in studentModules"
