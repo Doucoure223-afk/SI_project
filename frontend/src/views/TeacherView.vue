@@ -4,6 +4,7 @@ import eniLogo from '../assets/eni-abt-logo.png'
 import activiteCampus from '../assets/campus/activite-nettoyage-campus.jpg'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
+import { formatDateFr, formatTimeShort } from '../utils/formatters'
 import {
   clearApiCredentials,
   setApiCredentials,
@@ -210,7 +211,7 @@ function disconnect() {
   <SkyLearnLayout
     role-label="Enseignant"
     :roles="['ENSEIGNANT']"
-    :user-label="profile?.login ?? 'EN'"
+    :user-label="profile ? `${profile.prenoms} ${profile.nom}` : 'EN'"
     :user-subtitle="profile ? `${profile.prenoms} ${profile.nom}` : 'Connexion requise'"
     search-placeholder="Rechercher dans mon espace"
     :show-navigation="authenticated"
@@ -257,18 +258,18 @@ function disconnect() {
             <img class="login-logo" :src="eniLogo" alt="Logo officiel de l’ENI-ABT" />
           </div>
           <div class="card">
-            <h1 class="form-title"><i class="fas fa-chalkboard-teacher me-2" aria-hidden="true" />Espace enseignant</h1>
+            <h1 class="form-title"><i class="fas fa-chalkboard-teacher me-2" aria-hidden="true" />Connexion — Espace enseignant</h1>
             <div class="card-body">
               <p class="text-muted small">Connectez-vous avec le compte lié à votre fiche enseignant.</p>
               <p v-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
               <form @submit.prevent="connect">
                 <div class="mb-3">
                   <label class="form-label" for="teacher-login">Identifiant</label>
-                  <input id="teacher-login" v-model="login" class="form-control" autocomplete="username" required />
+                  <input id="teacher-login" v-model="login" class="form-control" autocomplete="username" placeholder="Votre identifiant" required />
                 </div>
                 <div class="mb-3">
                   <label class="form-label" for="teacher-password">Mot de passe</label>
-                  <input id="teacher-password" v-model="password" class="form-control" type="password" autocomplete="current-password" required />
+                  <input id="teacher-password" v-model="password" class="form-control" type="password" autocomplete="current-password" placeholder="Votre mot de passe" required />
                 </div>
                 <button class="btn btn-primary w-100" type="submit" :disabled="loading">
                   {{ loading ? 'Vérification…' : 'Accéder à mon espace' }}
@@ -290,7 +291,6 @@ function disconnect() {
       >
         <template #actions>
           <button class="btn btn-outline-secondary btn-sm" type="button" :disabled="loading" @click="loadWorkspace">Actualiser</button>
-          <button class="btn btn-outline-danger btn-sm" type="button" @click="disconnect">Se déconnecter</button>
         </template>
       </PageHeader>
 
@@ -347,7 +347,8 @@ function disconnect() {
             <thead><tr><th>Date</th><th>Heures</th><th>Cours</th><th>Promotion</th><th>Salle</th><th>État</th></tr></thead>
             <tbody>
               <tr v-for="session in schedule" :key="session.id">
-                <td>{{ session.date_seance }}</td><td>{{ session.heure_debut }} – {{ session.heure_fin }}</td>
+                <td class="text-nowrap">{{ formatDateFr(session.date_seance) }}</td>
+                <td class="text-nowrap">{{ formatTimeShort(session.heure_debut) }} – {{ formatTimeShort(session.heure_fin) }}</td>
                 <td>{{ session.course_code }} · {{ session.course }}</td><td>{{ session.promotion }} · {{ session.promotion_label }}</td>
                 <td>{{ session.room_code }} · {{ session.room }}</td><td>{{ session.statut }}</td>
               </tr>

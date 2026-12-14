@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { clearApiCredentials } from '../services/api'
 import { navigationForRoles, type RoleCode } from '../config/navigation'
+import { initialsFromLabel } from '../utils/formatters'
 import eniLogo from '../assets/eni-abt-logo.png'
 import dottedJpg from '../assets/skylearn/dotted.jpg'
 
@@ -28,6 +29,7 @@ const sidebarOpen = ref(false)
 const profileOpen = ref(false)
 
 const roleNavItems = computed(() => navigationForRoles(props.roles ?? []))
+const avatarInitials = computed(() => initialsFromLabel(props.userLabel, 'AD'))
 
 const activePath = computed(() => route.name?.toString() ?? '')
 
@@ -149,12 +151,12 @@ onUnmounted(() => document.removeEventListener('click', onDocumentClick))
                 :aria-expanded="profileOpen"
                 @click.stop="profileOpen = !profileOpen"
               >
-                <span>{{ (userLabel ?? 'AD').slice(0, 2).toUpperCase() }}</span>
+                <span>{{ avatarInitials }}</span>
               </button>
               <div v-show="profileOpen" class="dropdown-menu dropdown-menu-end show" style="position: absolute; right: 0; left: auto; top: 100%; margin-top: 0.35rem">
                 <div class="d-flex flex-column align-items-center px-3">
                   <div class="avatar avatar-md border mb-2">
-                    <span>{{ (userLabel ?? 'AD').slice(0, 2).toUpperCase() }}</span>
+                    <span>{{ avatarInitials }}</span>
                   </div>
                   <p class="small text-muted text-center mb-0">{{ userSubtitle ?? 'Session locale' }}</p>
                 </div>

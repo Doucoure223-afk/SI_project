@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
+import eniLogo from '../assets/eni-abt-logo.png'
 import {
   administrationApi,
   clearApiCredentials,
@@ -280,32 +281,44 @@ onMounted(() => undefined)
       </ol>
     </nav>
 
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-      <h1 class="title-1 mb-0">Administration SI ENI-ABT</h1>
+    <div v-if="authenticated" class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <div>
+        <h1 class="title-1 mb-1">Administration SI ENI-ABT</h1>
+        <p class="text-muted mb-0">Gestion centralisée des comptes, mandats et référentiels du dictionnaire de données.</p>
+      </div>
       <div class="d-flex align-items-center gap-2">
         <RouterLink class="btn btn-outline-secondary btn-sm" to="/">← Espace départemental</RouterLink>
-        <button v-if="authenticated" type="button" class="btn btn-outline-danger btn-sm" @click="disconnect">
-          Se déconnecter
-        </button>
       </div>
     </div>
-    <p class="text-muted">Gestion centralisée des comptes, mandats et référentiels du dictionnaire de données.</p>
 
-    <form v-if="!authenticated" class="row g-3 align-items-end sky-panel mb-3" style="max-width: 720px" @submit.prevent="connect">
-      <div class="col-md-4">
-        <label class="form-label" for="admin-login">Identifiant</label>
-        <input id="admin-login" v-model="login" class="form-control" autocomplete="username" />
+    <section v-if="!authenticated" class="sky-login-page">
+      <div class="eni-auth-form-pane" style="max-width: 440px; width: 100%">
+        <div class="login-brand">
+          <img class="login-logo" :src="eniLogo" alt="Logo officiel de l’ENI-ABT" />
+        </div>
+        <form class="card" @submit.prevent="connect">
+          <h1 class="form-title"><i class="fas fa-user-shield me-2" aria-hidden="true" />Connexion — Administration</h1>
+          <div class="card-body">
+            <p class="text-muted small">Accès réservé aux administrateurs techniques pour les comptes et référentiels.</p>
+            <p v-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
+            <div class="mb-3">
+              <label class="form-label" for="admin-login">Identifiant</label>
+              <input id="admin-login" v-model="login" class="form-control" autocomplete="username" placeholder="Votre identifiant" required />
+            </div>
+            <div class="mb-3">
+              <label class="form-label" for="admin-password">Mot de passe</label>
+              <input id="admin-password" v-model="password" class="form-control" type="password" autocomplete="current-password" placeholder="Votre mot de passe" required />
+            </div>
+            <button class="btn btn-primary w-100" type="submit">Ouvrir l’administration</button>
+            <p class="small text-center mt-3 mb-0">
+              <RouterLink to="/">← Retour à l’espace départemental</RouterLink>
+            </p>
+          </div>
+        </form>
       </div>
-      <div class="col-md-4">
-        <label class="form-label" for="admin-password">Mot de passe</label>
-        <input id="admin-password" v-model="password" class="form-control" type="password" autocomplete="current-password" />
-      </div>
-      <div class="col-md-4">
-        <button class="btn btn-primary w-100" type="submit">Ouvrir l’administration</button>
-      </div>
-    </form>
+    </section>
 
-    <p v-if="error" class="alert alert-danger py-2">{{ error }}</p>
+    <p v-if="authenticated && error" class="alert alert-danger py-2">{{ error }}</p>
 
     <div v-if="authenticated" class="row g-3">
       <div class="col-12">
@@ -347,9 +360,9 @@ onMounted(() => undefined)
         <form class="sky-panel" @submit.prevent="createStudentAccount">
           <h2 class="h5">Créer un compte étudiant</h2>
           <p class="small text-muted">Le compte est lié à un dossier étudiant et reçoit uniquement le rôle Étudiant. Choisissez un mot de passe initial d’au moins 12 caractères.</p>
-          <p v-if="!studentCandidates.length" class="alert alert-light py-2" role="status">Aucun dossier étudiant actif sans compte n’est disponible.</p>
+          <p v-if="!studentCandidates.length" class="alert alert-light py-2 mb-0" role="status">Aucun dossier étudiant actif sans compte n’est disponible.</p>
           <p v-if="accountMessage" class="alert alert-info py-2" role="status">{{ accountMessage }}</p>
-          <div class="row g-2 align-items-end">
+          <div v-if="studentCandidates.length" class="row g-2 align-items-end">
             <div class="col-md-3">
               <label class="form-label">Dossier étudiant</label>
               <select v-model="studentAccount.studentId" class="form-select" required>
@@ -511,7 +524,7 @@ onMounted(() => undefined)
       <div class="col-md-9">
         <div class="sky-panel">
           <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-            <h2 class="h5 text-capitalize mb-0">{{ selected.replace(/_/g, ' ') }}</h2>
+            <h2 class="h5 mb-0">{{ selected.replace(/_/g, ' ') }}</h2>
             <div class="d-flex gap-2">
               <input v-model="search" class="form-control form-control-sm" style="width: 200px" placeholder="Rechercher" />
               <button class="btn btn-sm btn-outline-secondary" type="button" @click="load">Actualiser</button>
