@@ -241,6 +241,8 @@ a:hover {
   box-shadow: 0 2px 5px 0 rgba(0, 0, 0, 0.1);
   transition: 0.3s;
   padding: 0.5rem 0;
+  padding-left: 0.75rem;
+  padding-right: 2.25rem;
 }
 
 #top-navbar .nav-wrapper {
@@ -313,7 +315,7 @@ a:hover {
   position: relative;
   display: inline-flex;
   align-items: center;
-  text-transform: capitalize;
+  text-transform: none;
   font-weight: 700;
   font-size: 24px;
   margin-bottom: 16px;
@@ -503,9 +505,17 @@ a:hover {
   opacity: 0.34;
 }
 
+.eni-auth-showcase::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(15, 41, 68, 0.45), rgba(15, 41, 68, 0.85));
+  pointer-events: none;
+}
+
 .eni-auth-showcase-content {
   position: relative;
-  z-index: 1;
+  z-index: 2;
 }
 
 .eni-auth-kicker {
@@ -669,7 +679,7 @@ a:hover {
   }
 }
 
-@media (max-width: 800px) {
+@media (max-width: 640px) {
   #top-navbar .nav-wrapper {
     flex-wrap: wrap;
   }
@@ -699,6 +709,27 @@ select.form-select {
   -webkit-appearance: none;
   -moz-appearance: none;
   appearance: none;
+  white-space: nowrap;
+  padding-right: 2.25rem;
+}
+
+select.form-select::picker-icon {
+  display: none;
+}
+
+[id] {
+  scroll-margin-top: 76px;
+}
+
+.eni-ref-code {
+  display: inline-block;
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82rem;
 }
 
 .eni-badge {

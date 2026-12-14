@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import eniLogo from '../assets/eni-abt-logo.png'
 import conferenceCampus from '../assets/campus/conference-eni-abt.jpg'
+import { formatDateFr, shortReference } from '../utils/formatters'
 import {
   clearApiCredentials,
   setApiCredentials,
@@ -53,6 +54,19 @@ const departments = ref<StudentRequestReference[]>([])
 const academicYears = ref<StudentRequestReference[]>([])
 const form = ref({ typeId: '', subject: '', description: '', departmentId: '', academicYearId: '' })
 const appealForms = ref<Record<string, { reason: string; file: File | null }>>({})
+const searchQuery = ref('')
+
+const visibleRequests = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return requests.value
+  return requests.value.filter(
+    (r) =>
+      r.reference.toLowerCase().includes(q) ||
+      r.subject.toLowerCase().includes(q) ||
+      r.type.toLowerCase().includes(q) ||
+      (r.department ?? '').toLowerCase().includes(q),
+  )
+})
 
 async function connect() {
   error.value = ''
@@ -278,8 +292,10 @@ function statusLabel(status: string) {
     logout-to="/etudiant/demandes"
     @logout="disconnect"
     role-label="Espace étudiant"
-    :user-label="connected ? login : 'EN'"
-    :user-subtitle="connected ? 'Mes demandes' : 'Connexion requise'"
+    :user-label="connected ? login : 'ET'"
+    :user-subtitle="connected ? 'Compte étudiant' : 'Connexion requise'"
+    v-model:search-model="searchQuery"
+    search-placeholder="Rechercher une demande…"
   >
     <nav v-if="connected" style="--bs-breadcrumb-divider: '>'" aria-label="breadcrumb">
       <ol class="breadcrumb">
@@ -292,13 +308,7 @@ function statusLabel(status: string) {
       v-if="connected"
       title="Espace étudiant"
       subtitle="Demandes, emploi du temps confirmé et résultats publiés (non officiels en ligne)"
-    >
-      <template #actions>
-        <button class="btn btn-outline-danger btn-sm" type="button" @click="disconnect">
-          Se déconnecter
-        </button>
-      </template>
-    </PageHeader>
+    />
     <nav v-if="connected" class="student-portal-nav mb-3" aria-label="Navigation étudiant">
       <button
         v-for="item in studentModules"
@@ -396,11 +406,13 @@ function statusLabel(status: string) {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="request in requests" :key="request.id">
-                  <td>{{ request.reference }}</td>
+                <tr v-for="request in visibleRequests" :key="request.id">
+                  <td>
+                    <span class="eni-ref-code" :title="request.reference">{{ shortReference(request.reference, 18) }}</span>
+                  </td>
                   <td>{{ request.type }}<div class="small text-muted">{{ request.subject }}</div></td>
                   <td>{{ request.department ?? '—' }}</td>
-                  <td>{{ new Date(request.createdAt).toLocaleDateString('fr-FR') }}</td>
+                  <td class="text-nowrap">{{ formatDateFr(request.createdAt) }}</td>
                   <td>{{ statusLabel(request.status) }}</td>
                   <td><button class="btn btn-sm btn-outline-primary" type="button" @click="openRequestThread(request)">Ouvrir</button></td>
                 </tr>
