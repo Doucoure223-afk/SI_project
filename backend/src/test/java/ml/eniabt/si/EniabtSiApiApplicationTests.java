@@ -951,6 +951,64 @@ class EniabtSiApiApplicationTests {
 		org.junit.jupiter.api.Assertions.assertFalse(nom.toLowerCase().contains("bingerville"));
 	}
 
+	@Test
+	void journalAuditIsImmutableInDatabaseAndReadOnlyInAdminApi() throws Exception {
+		UUID auditId = UUID.randomUUID();
+		jdbc.update("""
+			insert into journal_audit (id, action, objet_type, objet_id, motif)
+			values (?, 'TEST_INSERT', 'TEST', ?, 'test immutabilite')
+			""", auditId, UUID.randomUUID());
+
+		mockMvc.perform(put("/api/admin/journal_audit/" + auditId)
+				.with(httpBasic("admin", "change-me"))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"motif\":\"tampered\"}"))
+				.andExpect(status().isConflict());
+		mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/admin/journal_audit/" + auditId)
+				.with(httpBasic("admin", "change-me")))
+				.andExpect(status().isConflict());
+
+		org.junit.jupiter.api.Assertions.assertThrows(
+				org.springframework.dao.DataAccessException.class,
+				() -> jdbc.update("update journal_audit set motif = 'tampered' where id = ?", auditId));
+		org.junit.jupiter.api.Assertions.assertThrows(
+				org.springframework.dao.DataAccessException.class,
+				() -> jdbc.update("delete from journal_audit where id = ?", auditId));
+	}
+
+	@Test
+	void contextualUniquenessAllowsSameOfficialUeAndEcCodesAcrossDifferentProgrammes() {
+		UUID progA = UUID.randomUUID();
+		UUID progB = UUID.randomUUID();
+		String suffix = progA.toString().substring(0, 6);
+		jdbc.update("""
+			insert into programme_pedagogique (id, filiere_id, classe_id, code, version, date_effet_debut, statut)
+			values (?, '00000000-0000-0000-0000-000000000030', '00000000-0000-0000-0000-000000000040', ?, '1.0', '2026-10-01', 'BROUILLON')
+			""", progA, "PRG-A-" + suffix);
+		jdbc.update("""
+			insert into programme_pedagogique (id, filiere_id, classe_id, code, version, date_effet_debut, statut)
+			values (?, '00000000-0000-0000-0000-000000000030', '00000000-0000-0000-0000-000000000040', ?, '1.0', '2026-10-01', 'BROUILLON')
+			""", progB, "PRG-B-" + suffix);
+
+		jdbc.update("insert into unite_enseignement (id, programme_id, code_ue, intitule, credits_prevus) values (?, ?, 'INF1521', 'UE Parcours A', 4)",
+				UUID.randomUUID(), progA);
+		jdbc.update("insert into unite_enseignement (id, programme_id, code_ue, intitule, credits_prevus) values (?, ?, 'INF1521', 'UE Parcours B', 6)",
+				UUID.randomUUID(), progB);
+		org.junit.jupiter.api.Assertions.assertThrows(
+				org.springframework.dao.DuplicateKeyException.class,
+				() -> jdbc.update("insert into unite_enseignement (id, programme_id, code_ue, intitule, credits_prevus) values (?, ?, 'INF1521', 'Doublon A', 4)",
+						UUID.randomUUID(), progA));
+
+		jdbc.update("insert into element_constitutif (id, programme_id, code_ec, intitule, credits_prevus) values (?, ?, 'TCC2321', 'EC Parcours A', 2)",
+				UUID.randomUUID(), progA);
+		jdbc.update("insert into element_constitutif (id, programme_id, code_ec, intitule, credits_prevus) values (?, ?, 'TCC2321', 'EC Parcours B', 3)",
+				UUID.randomUUID(), progB);
+		org.junit.jupiter.api.Assertions.assertThrows(
+				org.springframework.dao.DuplicateKeyException.class,
+				() -> jdbc.update("insert into element_constitutif (id, programme_id, code_ec, intitule, credits_prevus) values (?, ?, 'TCC2321', 'Doublon EC A', 2)",
+						UUID.randomUUID(), progA));
+	}
+
 	private void insertValidatedGrade(
 			UUID evaluationId, UUID assignmentId, UUID typeId, UUID enrollmentCourseId,
 			String label, String session, String value) {

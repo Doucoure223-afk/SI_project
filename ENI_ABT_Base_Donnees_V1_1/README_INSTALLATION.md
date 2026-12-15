@@ -1,17 +1,21 @@
-# SI ENI-ABT — Base de données PostgreSQL V1.1
+# SI ENI-ABT — Base de données PostgreSQL V1.1 & Référence Canonique
 
-> **Attention (base runtime) :** Le backend Spring Boot actif utilise la base **`eniabt_si`** gérée par Flyway (`backend/src/main/resources/db/migration/`). Ce dossier (`eni_abt`) est une référence de conception V4.1 autonome : **ne jamais l'exécuter sur la base `eniabt_si`**.
+> **Attention (base runtime) :** Le backend Spring Boot actif utilise exclusivement la base **`eniabt_si`** gérée automatiquement par **Flyway** (`backend/src/main/resources/db/migration/`, schéma `public`).
+> - **Installation officielle de l'application (`eniabt_si`) :** `docker compose up -d` (crée `eniabt_si`), puis `.\mvnw.cmd spring-boot:run` dans `backend/` (applique automatiquement `V1` à `V18+`).
+> - **Scripts non exécutables sur le runtime :** `00_creation_base.sql`, `01_ENI_ABT_MLD_PostgreSQL_V1_1.sql` et `04_verification_post_installation.sql` concernent uniquement la référence/sandbox de conception V4.1 (`eni_abt`, 10 schémas) et **ne doivent jamais être exécutés sur `eniabt_si`**.
 
 **Statut :** première base consolidée proposée aux équipes, à tester et à faire valider.  
 **Date :** 02 décembre 2026  
 **Cible :** PostgreSQL 18.x (compatibilité minimale visée : PostgreSQL 15).
 
 ## Contenu
-- `00_creation_base.sql` : crée la base `eni_abt` sans suppression destructive.
-- `01_ENI_ABT_MLD_PostgreSQL_V1_1.sql` : structure des neuf groupes fonctionnels, contraintes, index, fonctions, déclencheurs et vues.
+- `00_creation_base.sql` : crée la base sandbox `eni_abt` (non exécutable sur `eniabt_si`).
+- `01_ENI_ABT_MLD_PostgreSQL_V1_1.sql` : référence V1.1 conservée intacte (91 tables, 10 schémas — non exécutable sur `eniabt_si`).
 - `02_Rapport_Revue_Base_V1_1.docx` et `.pdf` : audit du SQL V1.0, changements V1.1, couverture fonctionnelle, limites et plan de recette.
 - `03_Matrice_Couverture_Cas_Utilisation.csv` : correspondance entre cas d'utilisation et domaines de données.
-- `04_verification_post_installation.sql` : vérification de l'inventaire après installation.
+- `04_verification_post_installation.sql` : vérification de l'inventaire sur `eni_abt` (non applicable à `eniabt_si`).
+- `05_ENI_ABT_MLD_CANONIQUE_RUNTIME_V18.sql` : **MLD canonique actualisé** correspondant exactement au schéma `public` produit par Flyway `V1`–`V18`.
+- `06_MAPPING_MLD_FLYWAY_API.md` : cartographie des écarts intentionnels entre MLD V1.1, migrations Flyway `V1`–`V18` et API Java.
 
 ## Installation dans pgAdmin 4
 1. Vérifier que le serveur PostgreSQL 18.x est démarré.

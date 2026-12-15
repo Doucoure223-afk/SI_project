@@ -56,7 +56,7 @@ const teacherAccountMessage = ref('')
 const announcements = ref<ManagedAnnouncement[]>([])
 const announcementMessage = ref('')
 const announcementForm = ref({ title: '', content: '', startsAt: '', endsAt: '' })
-const selectedResourceIsReadOnly = computed(() => ['utilisateur', 'utilisateur_role'].includes(selected.value))
+const selectedResourceIsReadOnly = computed(() => ['utilisateur', 'utilisateur_role', 'journal_audit'].includes(selected.value))
 
 const editableColumns = computed(() => columns.value.filter((column) => column.name !== 'id' && !column.default_value))
 const visibleRows = computed(() => {

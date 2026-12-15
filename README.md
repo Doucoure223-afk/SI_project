@@ -113,3 +113,11 @@ Prérequis : JDK 25, Node.js 24 ou plus récent, npm et Docker Desktop démarré
 
 Les tests Spring Boot utilisent Testcontainers et nécessitent Docker. Ne pas
 utiliser de données personnelles réelles avant autorisation de l'ENI-ABT.
+
+## Base de données, migrations Flyway et MLD canonique
+
+- **Base runtime unique :** `eniabt_si` (schéma `public`, `search_path = "$user", public`).
+- **Source opérationnelle :** migrations Flyway additives `V1` à `V18` dans `backend/src/main/resources/db/migration/` (dont `V17__journal_audit_immutability.sql` et `V18__contextual_ue_ec_uniqueness.sql`).
+- **MLD canonique actualisé :** `ENI_ABT_Base_Donnees_V1_1/05_ENI_ABT_MLD_CANONIQUE_RUNTIME_V18.sql` (correspondant au schéma `public` produit par `V1`–`V18`) et `ENI_ABT_Base_Donnees_V1_1/06_MAPPING_MLD_FLYWAY_API.md`.
+- **Procédure de mise à niveau (upgrade) :** après sauvegarde `pg_dump`, démarrer le backend (`.\mvnw.cmd spring-boot:run`) ou exécuter `.\mvnw.cmd test` ; Flyway applique automatiquement les nouvelles migrations `V19+` sans jamais réécrire `V1`–`V18`. Voir `ENI_ABT_Base_Donnees_V1_1/07_GUIDE_MIGRATIONS_FLYWAY.md`.
+- **Référence historique `eni_abt` :** les scripts `00_creation_base.sql`, `01_ENI_ABT_MLD_PostgreSQL_V1_1.sql` et `04_verification_post_installation.sql` concernent uniquement le modèle de conception V4.1 en 10 schémas et ne doivent jamais être exécutés sur `eniabt_si`.
