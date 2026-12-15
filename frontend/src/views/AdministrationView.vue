@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
+import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
 import eniLogo from '../assets/eni-abt-logo.png'
 import {
   administrationApi,
@@ -56,6 +57,7 @@ const teacherAccountMessage = ref('')
 const announcements = ref<ManagedAnnouncement[]>([])
 const announcementMessage = ref('')
 const announcementForm = ref({ title: '', content: '', startsAt: '', endsAt: '' })
+const adminSection = ref<'all' | 'accounts' | 'announcements' | 'referentiel'>('all')
 const selectedResourceIsReadOnly = computed(() => ['utilisateur', 'utilisateur_role', 'journal_audit'].includes(selected.value))
 
 const editableColumns = computed(() => columns.value.filter((column) => column.name !== 'id' && !column.default_value))
@@ -313,15 +315,46 @@ onMounted(() => undefined)
             <p class="small text-center mt-3 mb-0">
               <RouterLink to="/">← Retour à l’espace départemental</RouterLink>
             </p>
+            <PortalSwitcher />
           </div>
         </form>
       </div>
     </section>
 
+    <section v-if="authenticated" class="eni-kpi-grid" aria-label="Synthèse de la plateforme">
+      <article class="eni-kpi-card">
+        <div class="eni-kpi-label">Comptes étudiants liés</div>
+        <div class="eni-kpi-value">{{ linkedStudentAccounts.length }}</div>
+        <div class="eni-kpi-meta">{{ studentCandidates.length }} dossier(s) sans compte</div>
+      </article>
+      <article class="eni-kpi-card is-gold">
+        <div class="eni-kpi-label">Comptes enseignants</div>
+        <div class="eni-kpi-value">{{ teacherAccountOptions.linked.length }}</div>
+        <div class="eni-kpi-meta">{{ teacherAccountOptions.teachers.length }} enseignant(s) disponible(s)</div>
+      </article>
+      <article class="eni-kpi-card is-success">
+        <div class="eni-kpi-label">Départements &amp; Annonces</div>
+        <div class="eni-kpi-value">{{ departmentHeadOptions.departments.length }}</div>
+        <div class="eni-kpi-meta">{{ announcements.length }} annonce(s) enregistrée(s)</div>
+      </article>
+      <article class="eni-kpi-card">
+        <div class="eni-kpi-label">Tables du référentiel</div>
+        <div class="eni-kpi-value">{{ resources.length }}</div>
+        <div class="eni-kpi-meta">Dictionnaire actif</div>
+      </article>
+    </section>
+
+    <div v-if="authenticated" class="eni-section-tabs" role="tablist" aria-label="Filtrer les sections d’administration">
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'all' }" @click="adminSection = 'all'">Vue complète</button>
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'accounts' }" @click="adminSection = 'accounts'">Comptes &amp; Rôles</button>
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'announcements' }" @click="adminSection = 'announcements'">Annonces</button>
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'referentiel' }" @click="adminSection = 'referentiel'">Référentiel ({{ resources.length }})</button>
+    </div>
+
     <p v-if="authenticated && error" class="alert alert-danger py-2">{{ error }}</p>
 
     <div v-if="authenticated" class="row g-3">
-      <div class="col-12">
+      <div v-show="adminSection === 'all' || adminSection === 'announcements'" class="col-12">
         <form class="sky-panel" @submit.prevent="createAnnouncement">
           <h2 class="h5">Annonces institutionnelles</h2>
           <p class="small text-muted">Une annonce reste un brouillon jusqu’à sa publication. Une publication immédiate crée une notification dans le portail des étudiants actifs.</p>
@@ -356,7 +389,7 @@ onMounted(() => undefined)
           </div>
         </form>
       </div>
-      <div class="col-12">
+      <div v-show="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
         <form class="sky-panel" @submit.prevent="createStudentAccount">
           <h2 class="h5">Créer un compte étudiant</h2>
           <p class="small text-muted">Le compte est lié à un dossier étudiant et reçoit uniquement le rôle Étudiant. Choisissez un mot de passe initial d’au moins 12 caractères.</p>
@@ -390,7 +423,7 @@ onMounted(() => undefined)
           </div>
         </form>
       </div>
-      <div class="col-12">
+      <div v-show="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
         <form id="student-password-reset-form" class="sky-panel" @submit.prevent="resetStudentPassword">
           <h2 class="h5">Réinitialiser le mot de passe étudiant</h2>
           <p class="small text-muted">Cette opération remplace le mot de passe d’un compte étudiant actif. Le nouveau mot de passe n’est jamais affiché ni retourné par l’API.</p>
@@ -416,7 +449,7 @@ onMounted(() => undefined)
           </div>
         </form>
       </div>
-      <div class="col-12">
+      <div v-show="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
         <form class="sky-panel" @submit.prevent="createTeacherAccount">
           <h2 class="h5">Créer un compte enseignant</h2>
           <p class="small text-muted">Chaque compte est lié à une fiche enseignant et reçoit uniquement l’accès enseignant. Un chef de département conserve un seul compte avec ses deux rôles.</p>
@@ -453,7 +486,7 @@ onMounted(() => undefined)
           </div>
         </form>
       </div>
-      <div class="col-12">
+      <div v-show="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
         <form class="sky-panel" @submit.prevent="createDepartmentHeadAccount">
           <h2 class="h5">Créer un compte de chef de département</h2>
           <p class="small text-muted">Le compte est lié à un enseignant et à une nomination datée; son accès est limité au département choisi. Le mot de passe est stocké sous forme hachée.</p>
@@ -511,7 +544,7 @@ onMounted(() => undefined)
           </div>
         </form>
       </div>
-      <div class="col-md-3">
+      <div v-show="adminSection === 'all' || adminSection === 'referentiel'" class="col-md-3">
         <div class="sky-panel">
           <label class="form-label">Module</label>
           <select v-model="selected" class="form-select">
@@ -521,7 +554,7 @@ onMounted(() => undefined)
           </select>
         </div>
       </div>
-      <div class="col-md-9">
+      <div v-show="adminSection === 'all' || adminSection === 'referentiel'" class="col-md-9">
         <div class="sky-panel">
           <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
             <h2 class="h5 mb-0">{{ selected.replace(/_/g, ' ') }}</h2>

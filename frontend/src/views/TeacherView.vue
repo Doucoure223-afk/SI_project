@@ -4,6 +4,7 @@ import eniLogo from '../assets/eni-abt-logo.png'
 import activiteCampus from '../assets/campus/activite-nettoyage-campus.jpg'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
+import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
 import { formatDateFr, formatTimeShort } from '../utils/formatters'
 import {
   clearApiCredentials,
@@ -330,9 +331,7 @@ function disconnect() {
                   {{ loading ? 'Vérification…' : 'Accéder à mon espace' }}
                 </button>
               </form>
-              <p class="small text-center mt-3 mb-0">
-                <RouterLink to="/">Connexion départementale</RouterLink>
-              </p>
+              <PortalSwitcher />
             </div>
           </div>
         </div>
@@ -438,6 +437,13 @@ function disconnect() {
 
       <section v-else id="teacher-grades" class="sky-panel">
         <h2 class="h5">Saisie et soumission des notes</h2>
+        <div class="eni-step-strip" aria-label="Étapes de gestion des notes">
+          <span class="eni-step-pill" :class="courses.length ? 'is-done' : 'is-current'">1. Cours ({{ courses.length }})</span>
+          <span class="eni-step-pill" :class="selectedEvaluation ? 'is-done' : 'is-current'">2. Évaluation</span>
+          <span class="eni-step-pill" :class="selectedEvaluation ? 'is-current' : ''">3. Modèle / Saisie</span>
+          <span class="eni-step-pill" :class="importPreview && !importPreview.blockingErrors.length ? 'is-done' : ''">4. Contrôle CSV</span>
+          <span class="eni-step-pill" :class="submissions.length ? 'is-done' : ''">5. Soumission ({{ submissions.length }})</span>
+        </div>
         <p class="small text-muted">Toutes les notes sont sur 20, avec deux décimales au maximum. Vous pouvez enregistrer et soumettre plusieurs fois avant la fermeture de l’accès.</p>
         <label class="form-label" for="teacher-evaluation">Évaluation affectée</label>
         <select id="teacher-evaluation" class="form-select mb-3" :value="selectedEvaluationId" @change="selectEvaluation(($event.target as HTMLSelectElement).value)">

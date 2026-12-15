@@ -4,6 +4,7 @@ import eniLogo from '../assets/eni-abt-logo.png'
 import courInterieure from '../assets/campus/cour-interieure-campus.jpg'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
+import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
 import DepartmentWorkflowHub from '../components/DepartmentWorkflowHub.vue'
 import DepartmentEnrollmentHub from '../components/DepartmentEnrollmentHub.vue'
 import {
@@ -418,9 +419,7 @@ onMounted(loadDepartments)
                 Vous êtes étudiant ?
                 <RouterLink to="/etudiant/demandes">Accéder à la connexion étudiant</RouterLink>
               </p>
-              <p class="small text-center mt-2 mb-0">
-                <RouterLink to="/enseignant">Accéder à la connexion enseignant</RouterLink>
-              </p>
+              <PortalSwitcher />
             </div>
           </div>
         </div>
@@ -683,7 +682,17 @@ onMounted(loadDepartments)
                     <td>{{ ev.code_ec }} · {{ ev.programme_code }}</td>
                     <td>{{ ev.evaluation_libelle }}</td>
                     <td>{{ ev.enseignant }}</td>
-                    <td>{{ ev.recus }} / {{ ev.attendus }}</td>
+                    <td>
+                      <div class="d-flex align-items-center gap-2">
+                        <span>{{ ev.recus }} / {{ ev.attendus }}</span>
+                        <div class="eni-progress-track" style="min-width: 72px; max-width: 110px">
+                          <div
+                            class="eni-progress-fill"
+                            :style="{ width: `${ev.attendus ? Math.min(100, Math.round((ev.recus / ev.attendus) * 100)) : 0}%` }"
+                          />
+                        </div>
+                      </div>
+                    </td>
                     <td>{{ ev.absences_justifiees }}</td>
                     <td><StatusBadge :status="ev.statut_soumission" /></td>
                   </tr>

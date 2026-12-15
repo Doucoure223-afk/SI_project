@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
+import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
 import eniLogo from '../assets/eni-abt-logo.png'
 import conferenceCampus from '../assets/campus/conference-eni-abt.jpg'
 import { formatDateFr, shortReference } from '../utils/formatters'
@@ -415,6 +416,7 @@ function statusLabel(status: string) {
                 Vous êtes chef de département ?
                 <RouterLink to="/">Accéder à la connexion départementale</RouterLink>
               </p>
+              <PortalSwitcher />
             </div>
           </form>
         </div>
@@ -613,6 +615,30 @@ function statusLabel(status: string) {
     </section>
 
         <section v-else-if="activeModule === 'scolarite'" class="row g-3">
+          <div v-if="studentProfile" class="col-12">
+            <div class="eni-kpi-grid mb-0" aria-label="Synthèse de mon dossier académique">
+              <article class="eni-kpi-card">
+                <div class="eni-kpi-label">Année active</div>
+                <div class="eni-kpi-value" style="font-size: 1.25rem">{{ studentProfile.currentEnrollment?.annee ?? '—' }}</div>
+                <div class="eni-kpi-meta">{{ studentProfile.currentEnrollment?.statut ?? 'Aucune inscription active' }}</div>
+              </article>
+              <article class="eni-kpi-card is-gold">
+                <div class="eni-kpi-label">Parcours &amp; Classe</div>
+                <div class="eni-kpi-value" style="font-size: 1.25rem">{{ studentProfile.currentEnrollment?.classe_code ?? '—' }}</div>
+                <div class="eni-kpi-meta">{{ studentProfile.currentEnrollment?.departement ?? 'Département non rattaché' }}</div>
+              </article>
+              <article class="eni-kpi-card is-success">
+                <div class="eni-kpi-label">UE / EC inscrits</div>
+                <div class="eni-kpi-value">{{ studentProfile.enrolledCourses.length }}</div>
+                <div class="eni-kpi-meta">{{ results.length }} résultat(s) publié(s)</div>
+              </article>
+              <article class="eni-kpi-card">
+                <div class="eni-kpi-label">Absences enregistrées</div>
+                <div class="eni-kpi-value">{{ studentAbsences.length }}</div>
+                <div class="eni-kpi-meta">{{ studentEnrollments.length }} inscription(s) historique(s)</div>
+              </article>
+            </div>
+          </div>
           <div class="col-12">
             <div class="sky-panel">
               <h2 class="h5">Ma situation de scolarité</h2>
