@@ -181,14 +181,32 @@ export type Dashboard = {
 }
 
 const apiUrl = import.meta.env.VITE_API_URL ?? 'http://localhost:8080/api'
+const authorizationStorageKey = 'eniabt.api.authorization'
+const studentLoginStorageKey = 'eniabt.student.login'
 let authorization = ''
 
 export function setApiCredentials(login: string, password: string) {
   authorization = `Basic ${btoa(`${login}:${password}`)}`
+  window.sessionStorage.removeItem(authorizationStorageKey)
+  window.sessionStorage.removeItem(studentLoginStorageKey)
+}
+
+export function setStudentPortalCredentials(login: string, password: string) {
+  setApiCredentials(login, password)
+  window.sessionStorage.setItem(authorizationStorageKey, authorization)
+  window.sessionStorage.setItem(studentLoginStorageKey, login)
+}
+
+export function restoreStudentPortalCredentials(): string | null {
+  authorization = window.sessionStorage.getItem(authorizationStorageKey) ?? ''
+  const login = window.sessionStorage.getItem(studentLoginStorageKey) ?? ''
+  return authorization ? login : null
 }
 
 export function clearApiCredentials() {
   authorization = ''
+  window.sessionStorage.removeItem(authorizationStorageKey)
+  window.sessionStorage.removeItem(studentLoginStorageKey)
 }
 
 export async function getDashboard(): Promise<Dashboard> {

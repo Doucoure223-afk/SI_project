@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import eniLogo from '../assets/eni-abt-logo.png'
@@ -7,7 +7,8 @@ import conferenceCampus from '../assets/campus/conference-eni-abt.jpg'
 import { formatDateFr, shortReference } from '../utils/formatters'
 import {
   clearApiCredentials,
-  setApiCredentials,
+  restoreStudentPortalCredentials,
+  setStudentPortalCredentials,
   studentPortalApi,
   type PublishedStudentResult,
   type PortalNotification,
@@ -47,11 +48,11 @@ const studentEnrollments = ref<Awaited<ReturnType<typeof studentPortalApi.enroll
 const studentAbsences = ref<Awaited<ReturnType<typeof studentPortalApi.absences>>>([])
 const activeModule = ref<'requests' | 'scolarite' | 'announcements' | 'timetable' | 'notifications'>('requests')
 const studentModules = [
-  { key: 'requests', label: 'Mes demandes' },
-  { key: 'scolarite', label: 'Ma scolarité' },
-  { key: 'announcements', label: 'Annonces' },
-  { key: 'timetable', label: 'Emploi du temps' },
-  { key: 'notifications', label: 'Notifications' },
+  { key: 'requests', label: 'Mes demandes', icon: 'fas fa-file-alt' },
+  { key: 'scolarite', label: 'Ma scolarité', icon: 'fas fa-graduation-cap' },
+  { key: 'announcements', label: 'Annonces', icon: 'fas fa-bullhorn' },
+  { key: 'timetable', label: 'Emploi du temps', icon: 'fas fa-calendar-alt' },
+  { key: 'notifications', label: 'Notifications', icon: 'fas fa-bell' },
 ] as const
 const requestTypes = ref<StudentRequestReference[]>([])
 const departments = ref<StudentRequestReference[]>([])
@@ -72,13 +73,8 @@ const visibleRequests = computed(() => {
   )
 })
 
-async function connect() {
-  error.value = ''
-  message.value = ''
-  loading.value = true
-  setApiCredentials(login.value.trim(), password.value)
-  try {
-    const [references, studentRequests, publishedResults, studentAppeals, studentAnnouncements, studentTimetable, studentNotifications] = await Promise.all([
+async function loadPortalData() {
+  const [references, studentRequests, publishedResults, studentAppeals, studentAnnouncements, studentTimetable, studentNotifications] = await Promise.all([
       studentPortalApi.references(),
       studentPortalApi.listRequests(),
       studentPortalApi.publishedResults(),
@@ -104,6 +100,15 @@ async function connect() {
     form.value.academicYearId = references.academicYears[0]?.id ?? ''
     connected.value = true
     password.value = ''
+}
+
+async function connect() {
+  error.value = ''
+  message.value = ''
+  loading.value = true
+  setStudentPortalCredentials(login.value.trim(), password.value)
+  try {
+    await loadPortalData()
   } catch (reason) {
     clearApiCredentials()
     error.value = reason instanceof Error ? reason.message : 'Connexion impossible.'
@@ -129,6 +134,22 @@ async function openStudentModule(key: typeof activeModule.value) {
     }
   }
 }
+
+onMounted(async () => {
+  const restoredLogin = restoreStudentPortalCredentials()
+  if (!restoredLogin) return
+
+  login.value = restoredLogin
+  loading.value = true
+  try {
+    await loadPortalData()
+  } catch (reason) {
+    clearApiCredentials()
+    error.value = reason instanceof Error ? reason.message : 'Restauration de la session impossible.'
+  } finally {
+    loading.value = false
+  }
+})
 
 async function markNotificationRead(notification: PortalNotification) {
   error.value = ''
@@ -322,6 +343,27 @@ function statusLabel(status: string) {
     v-model:search-model="searchQuery"
     search-placeholder="Rechercher une demande…"
   >
+    <template #navigation="{ closeSidebar }">
+      <li
+        v-for="item in studentModules"
+        :key="item.key"
+        :class="{ active: activeModule === item.key }"
+      >
+        <a
+          href="#main-content"
+          :aria-current="activeModule === item.key ? 'page' : undefined"
+          @click.prevent="openStudentModule(item.key); closeSidebar()"
+        >
+          <i :class="item.icon" aria-hidden="true" />
+          {{ item.label }}
+          <span
+            v-if="item.key === 'notifications' && notifications.some((notice) => notice.statut !== 'LUE')"
+            class="ms-auto"
+          >({{ notifications.filter((notice) => notice.statut !== 'LUE').length }})</span>
+        </a>
+      </li>
+    </template>
+
     <nav v-if="connected" style="--bs-breadcrumb-divider: '>'" aria-label="breadcrumb">
       <ol class="breadcrumb">
         <li class="breadcrumb-item"><RouterLink to="/">Accueil</RouterLink></li>
@@ -334,16 +376,6 @@ function statusLabel(status: string) {
       title="Espace étudiant"
       subtitle="Demandes, emploi du temps confirmé et résultats publiés (non officiels en ligne)"
     />
-    <nav v-if="connected" class="student-portal-nav mb-3" aria-label="Navigation étudiant">
-      <button
-        v-for="item in studentModules"
-        :key="item.key"
-        type="button"
-        class="btn btn-sm"
-        :class="activeModule === item.key ? 'btn-primary' : 'btn-outline-secondary'"
-        @click="openStudentModule(item.key)"
-      >{{ item.label }}<span v-if="item.key === 'notifications' && notifications.some((notice) => notice.statut !== 'LUE')" class="ms-1">({{ notifications.filter((notice) => notice.statut !== 'LUE').length }})</span></button>
-    </nav>
 
     <p v-if="error" class="alert alert-danger py-2" role="alert">{{ error }}</p>
     <p v-if="message" class="alert alert-success py-2" role="status">{{ message }}</p>

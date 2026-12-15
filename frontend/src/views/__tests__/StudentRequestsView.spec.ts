@@ -1,11 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { clearApiCredentials } from '../../services/api'
 import StudentRequestsView from '../StudentRequestsView.vue'
 
 const fetchMock = vi.fn<typeof fetch>()
 const layoutStub = {
-  props: { showNavigation: { type: Boolean, default: true } },
-  template: '<div :data-navigation-visible="showNavigation"><slot /></div>',
+  props: {
+    showNavigation: { type: Boolean, default: true },
+    userLabel: { type: String, default: '' },
+  },
+  methods: { closeSidebar() {} },
+  template: '<div :data-navigation-visible="showNavigation" :data-user-label="userLabel"><aside v-if="showNavigation" id="student-sidebar"><ul><slot name="navigation" :close-sidebar="closeSidebar" /></ul></aside><slot /></div>',
 }
 const routerLinkStub = {
   props: ['to'],
@@ -23,6 +28,7 @@ function failure(status: number): Response {
 describe('StudentRequestsView', () => {
   afterEach(() => {
     fetchMock.mockReset()
+    clearApiCredentials()
     vi.unstubAllGlobals()
   })
 
@@ -165,5 +171,70 @@ describe('StudentRequestsView', () => {
     await flushPromises()
 
     expect(wrapper.get('[role="alert"]').text()).toBe('Identifiant ou mot de passe incorrect.')
+  })
+
+  it('places student modules in the sidebar and switches the active section', async () => {
+    fetchMock
+      .mockResolvedValueOnce(response({
+        requestTypes: [],
+        departments: [],
+        academicYears: [],
+      }))
+      .mockResolvedValue(response([]))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mount(StudentRequestsView, {
+      global: { stubs: { SkyLearnLayout: layoutStub, RouterLink: routerLinkStub } },
+    })
+
+    await wrapper.get('#student-login').setValue('student.one')
+    await wrapper.get('#student-password').setValue('secure-password')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.find('#student-sidebar').exists()).toBe(true)
+    expect(wrapper.find('.student-portal-nav').exists()).toBe(false)
+    expect(wrapper.findAll('#student-sidebar li')).toHaveLength(5)
+    expect(wrapper.find('#student-sidebar li.active').text()).toContain('Mes demandes')
+
+    const announcementsLink = wrapper.findAll('#student-sidebar a').find((link) => link.text().includes('Annonces'))
+    expect(announcementsLink).toBeDefined()
+    await announcementsLink!.trigger('click')
+
+    expect(wrapper.find('#student-sidebar li.active').text()).toContain('Annonces')
+    expect(wrapper.find('#student-sidebar li.active a').attributes('aria-current')).toBe('page')
+    expect(wrapper.text()).toContain('Annonces publiées')
+  })
+
+  it('restores the authenticated student session after a page reload', async () => {
+    const references = {
+      requestTypes: [{ id: 'type-1', code: 'ATTESTATION', label: 'Attestation de scolarité' }],
+      departments: [{ id: 'department-1', code: 'INFO', label: 'Informatique' }],
+      academicYears: [{ id: 'year-1', code: '2026-2027', label: '2026-2027' }],
+    }
+    fetchMock.mockResolvedValueOnce(response(references)).mockResolvedValue(response([]))
+    vi.stubGlobal('fetch', fetchMock)
+    const firstPage = mount(StudentRequestsView, {
+      global: { stubs: { SkyLearnLayout: layoutStub, RouterLink: routerLinkStub } },
+    })
+
+    await firstPage.get('#student-login').setValue('student.one')
+    await firstPage.get('#student-password').setValue('secure-password')
+    await firstPage.get('form').trigger('submit')
+    await flushPromises()
+    expect(firstPage.find('#student-sidebar').exists()).toBe(true)
+    expect(window.sessionStorage.getItem('eniabt.api.authorization')).toMatch(/^Basic /)
+    expect(window.sessionStorage.getItem('eniabt.student.login')).toBe('student.one')
+    firstPage.unmount()
+
+    fetchMock.mockReset()
+    fetchMock.mockResolvedValueOnce(response(references)).mockResolvedValue(response([]))
+    const reloadedPage = mount(StudentRequestsView, {
+      global: { stubs: { SkyLearnLayout: layoutStub, RouterLink: routerLinkStub } },
+    })
+    await flushPromises()
+
+    expect(reloadedPage.find('#student-sidebar').exists()).toBe(true)
+    expect(reloadedPage.get('[data-user-label]').attributes('data-user-label')).toBe('student.one')
+    expect(fetchMock).toHaveBeenCalledTimes(7)
   })
 })

@@ -69,6 +69,12 @@ PNG vérifiées par signature de contenu (10 Mio maximum), d’un historique des
 statuts et de notifications internes. Une demande clôturée ne peut plus recevoir
 de messages ni de nouvelles pièces.
 
+Le portail étudiant restaure l’authentification après actualisation depuis le
+`sessionStorage` de l’onglet; la déconnexion efface ces données et la session
+prend fin à la fermeture de l’onglet. Pour un déploiement public, préférer une
+session serveur avec cookie `HttpOnly` plutôt que conserver l’en-tête Basic côté
+navigateur.
+
 Le menu « Imports historiques » est présent dans l’administration comme entrée
 préparatoire uniquement. L’import CSV/XLSX et la gestion des permissions par
 périmètre ne sont pas activés; ils attendent le cadrage des sources et de la
