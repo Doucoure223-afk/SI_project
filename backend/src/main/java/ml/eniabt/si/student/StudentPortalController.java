@@ -28,6 +28,101 @@ public class StudentPortalController {
     this.jdbc = jdbc;
   }
 
+  @GetMapping("/profil")
+  public Map<String, Object> profile(Authentication authentication) {
+    UUID studentId = studentId(authentication);
+    var student = jdbc.queryForMap("""
+        select id, matricule, nom, prenoms, email, telephone, statut
+        from etudiant
+        where id = ?
+        """, studentId);
+    var enrollments = jdbc.queryForList("""
+        select ip.id as inscription_id, ip.numero_inscription, ip.date_inscription, ip.statut,
+               ay.libelle as annee, d.code as departement_code, d.libelle as departement,
+               f.libelle as filiere, pa.libelle as parcours,
+               c.code as classe_code, c.libelle as classe, c.cycle, c.niveau,
+               gp.code as groupe_code, gp.libelle as groupe,
+               pp.code as programme_code, pp.version as programme_version
+        from inscription_pedagogique ip
+        join promotion pr on pr.id = ip.promotion_id
+        join annee_academique ay on ay.id = pr.annee_id
+        join classe c on c.id = pr.classe_id
+        join programme_pedagogique pp on pp.id = ip.programme_id
+        join filiere f on f.id = pp.filiere_id
+        join departement d on d.id = f.departement_id
+        left join parcours pa on pa.id = coalesce(pr.parcours_id, pp.parcours_id)
+        left join affectation_classe ac on ac.inscription_id = ip.id and ac.date_fin is null
+        left join affectation_groupe ag on ag.affectation_classe_id = ac.id and ag.date_fin is null
+        left join groupe_pedagogique gp on gp.id = ag.groupe_id
+        where ip.etudiant_id = ?
+        order by case when ip.statut = 'VALIDEE' then 0 else 1 end, ay.date_debut desc, ip.date_inscription desc
+        limit 1
+        """, studentId);
+    Map<String, Object> currentEnrollment = enrollments.isEmpty() ? null : enrollments.getFirst();
+    List<Map<String, Object>> enrolledCourses = currentEnrollment == null
+        ? List.of()
+        : jdbc.queryForList("""
+            select iec.id as inscription_ec_id, iec.statut as statut_inscription_ec, iec.origine,
+                   u.code_ue, u.intitule as ue_intitule,
+                   ec.code_ec, ec.intitule as ec_intitule,
+                   uel.credits_ec_dans_ue as credits, uel.coefficient
+            from inscription_ec iec
+            join ue_element uel on uel.id = iec.ue_element_id
+            join programme_ue pu on pu.id = uel.programme_ue_id
+            join unite_enseignement u on u.id = pu.ue_id
+            join element_constitutif ec on ec.id = uel.ec_id
+            where iec.inscription_id = ?
+            order by u.code_ue, uel.ordre, ec.code_ec
+            """, currentEnrollment.get("inscription_id"));
+    var result = new java.util.LinkedHashMap<String, Object>();
+    result.put("student", student);
+    result.put("currentEnrollment", currentEnrollment);
+    result.put("enrolledCourses", enrolledCourses);
+    return result;
+  }
+
+  @GetMapping("/inscriptions")
+  public List<Map<String, Object>> enrollments(Authentication authentication) {
+    UUID studentId = studentId(authentication);
+    return jdbc.queryForList("""
+        select ip.id, ip.numero_inscription, ip.date_inscription, ip.statut,
+               ay.libelle as annee, d.libelle as departement, f.libelle as filiere,
+               pa.libelle as parcours, c.code as classe_code, c.libelle as classe, c.niveau,
+               gp.code as groupe_code, pp.code as programme_code, pp.version as programme_version
+        from inscription_pedagogique ip
+        join promotion pr on pr.id = ip.promotion_id
+        join annee_academique ay on ay.id = pr.annee_id
+        join classe c on c.id = pr.classe_id
+        join programme_pedagogique pp on pp.id = ip.programme_id
+        join filiere f on f.id = pp.filiere_id
+        join departement d on d.id = f.departement_id
+        left join parcours pa on pa.id = coalesce(pr.parcours_id, pp.parcours_id)
+        left join affectation_classe ac on ac.inscription_id = ip.id and ac.date_fin is null
+        left join affectation_groupe ag on ag.affectation_classe_id = ac.id and ag.date_fin is null
+        left join groupe_pedagogique gp on gp.id = ag.groupe_id
+        where ip.etudiant_id = ?
+        order by ay.date_debut desc, ip.date_inscription desc
+        """, studentId);
+  }
+
+  @GetMapping("/absences")
+  public List<Map<String, Object>> absences(Authentication authentication) {
+    UUID studentId = studentId(authentication);
+    return jdbc.queryForList("""
+        select ae.id, ae.statut as statut_absence, ae.motif, ae.date_enregistrement,
+               ev.libelle as evaluation_libelle, ev.date_evaluation,
+               ec.code_ec, ec.intitule as ec_intitule
+        from absence_evaluation ae
+        join inscription_ec iec on iec.id = ae.inscription_ec_id
+        join inscription_pedagogique ip on ip.id = iec.inscription_id
+        join evaluation ev on ev.id = ae.evaluation_id
+        join ue_element uel on uel.id = iec.ue_element_id
+        join element_constitutif ec on ec.id = uel.ec_id
+        where ip.etudiant_id = ?
+        order by ev.date_evaluation desc, ae.date_enregistrement desc
+        """, studentId);
+  }
+
   @GetMapping("/demandes/references")
   public Map<String, Object> references(Authentication authentication) {
     studentId(authentication);

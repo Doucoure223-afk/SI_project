@@ -37,6 +37,10 @@ const activeWorkflowModule = ref<DepartmentWorkflowModule | null>(null)
 const activeSidebarItem = ref<'dashboard' | 'assignments' | 'enrollment' | DepartmentWorkflowModule>('dashboard')
 const error = ref('')
 const lastUpdated = ref<Date | null>(null)
+const pilotageHeadcounts = ref<Awaited<ReturnType<typeof departmentApi.pilotageHeadcounts>> | null>(null)
+const pilotageStudents = ref<Awaited<ReturnType<typeof departmentApi.pilotageStudents>> | null>(null)
+const pilotageProgression = ref<Awaited<ReturnType<typeof departmentApi.pilotageGradeProgression>> | null>(null)
+const studentFilters = ref({ filiereId: '', classeId: '', statut: '', q: '', page: 0 })
 const saving = ref(false)
 const programmeDialogOpen = ref(false)
 const assignmentDialogOpen = ref(false)
@@ -84,6 +88,29 @@ async function loadDepartments() {
   }
 }
 
+async function loadPilotage() {
+  if (typeof departmentApi.pilotageHeadcounts !== 'function') return
+  const [hc, st, gp] = await Promise.all([
+    departmentApi.pilotageHeadcounts(selectedDepartment.value, {
+      filiereId: studentFilters.value.filiereId || undefined,
+      classeId: studentFilters.value.classeId || undefined,
+      statut: studentFilters.value.statut || undefined,
+    }).catch(() => null),
+    departmentApi.pilotageStudents(selectedDepartment.value, {
+      filiereId: studentFilters.value.filiereId || undefined,
+      classeId: studentFilters.value.classeId || undefined,
+      statut: studentFilters.value.statut || undefined,
+      q: studentFilters.value.q || undefined,
+      page: studentFilters.value.page,
+      size: 10,
+    }).catch(() => null),
+    departmentApi.pilotageGradeProgression(selectedDepartment.value, 0, 10).catch(() => null),
+  ])
+  pilotageHeadcounts.value = hc
+  pilotageStudents.value = st
+  pilotageProgression.value = gp
+}
+
 async function connect() {
   if (!selectedDepartment.value || !login.value.trim() || !password.value) {
     error.value = 'Choisissez un département et renseignez vos identifiants.'
@@ -103,6 +130,7 @@ async function connect() {
     programmes.value = nextProgrammes
     references.value = nextReferences
     assignments.value = nextAssignments
+    await loadPilotage()
     lastUpdated.value = new Date()
     authenticated.value = true
   } catch (reason) {
@@ -155,6 +183,7 @@ async function refreshWorkspace() {
     programmes.value = nextProgrammes
     references.value = nextReferences
     assignments.value = nextAssignments
+    await loadPilotage()
     lastUpdated.value = new Date()
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : 'Actualisation impossible.'
@@ -562,6 +591,106 @@ onMounted(loadDepartments)
               <i class="fas fa-shield-alt me-1 text-success" />
               Accès limité aux responsabilités départementales actives.
             </p>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="pilotageHeadcounts || pilotageStudents || pilotageProgression" class="row g-3 mb-3">
+        <div class="col-12">
+          <div class="sky-panel">
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+              <div>
+                <div class="table-title mb-1">Pilotage des effectifs et étudiants</div>
+                <p class="small text-muted mb-0">
+                  Effectifs actifs : <strong>{{ pilotageHeadcounts?.totalActifs ?? 0 }}</strong> ·
+                  Dossiers en attente (brouillon) : <strong>{{ pilotageHeadcounts?.dossiersIncomplets ?? 0 }}</strong>
+                </p>
+              </div>
+              <div class="d-flex flex-wrap gap-2">
+                <select v-model="studentFilters.filiereId" class="form-select form-select-sm" style="width: auto" aria-label="Filtrer par filière" @change="studentFilters.page = 0; loadPilotage()">
+                  <option value="">Toutes filières</option>
+                  <option v-for="f in references?.filieres ?? []" :key="f.id" :value="f.id">{{ f.label }}</option>
+                </select>
+                <select v-model="studentFilters.classeId" class="form-select form-select-sm" style="width: auto" aria-label="Filtrer par classe" @change="studentFilters.page = 0; loadPilotage()">
+                  <option value="">Toutes classes</option>
+                  <option v-for="c in references?.classes ?? []" :key="c.id" :value="c.id">{{ c.code }} · {{ c.label }}</option>
+                </select>
+                <select v-model="studentFilters.statut" class="form-select form-select-sm" style="width: auto" aria-label="Filtrer par statut" @change="studentFilters.page = 0; loadPilotage()">
+                  <option value="">Tous statuts</option>
+                  <option value="VALIDEE">Validée</option>
+                  <option value="BROUILLON">Brouillon</option>
+                  <option value="TRANSFEREE">Transférée</option>
+                </select>
+                <input
+                  v-model="studentFilters.q"
+                  type="search"
+                  class="form-control form-control-sm"
+                  style="width: 190px"
+                  placeholder="Matricule ou nom…"
+                  aria-label="Rechercher un étudiant"
+                  @input="studentFilters.page = 0; loadPilotage()"
+                />
+              </div>
+            </div>
+
+            <div v-if="pilotageHeadcounts?.parClasse.length" class="d-flex flex-wrap gap-2 mb-3">
+              <button
+                v-for="cl in pilotageHeadcounts.parClasse"
+                :key="cl.id"
+                type="button"
+                class="btn btn-sm btn-outline-secondary"
+                @click="studentFilters.classeId = cl.id; studentFilters.page = 0; loadPilotage()"
+              >
+                {{ cl.code }} : <strong>{{ cl.total }}</strong>
+              </button>
+            </div>
+
+            <div v-if="pilotageStudents?.items.length" class="table-responsive">
+              <table class="sky-table table table-sm align-middle mb-2">
+                <thead><tr><th>Matricule</th><th>Étudiant</th><th>Année</th><th>Filière</th><th>Classe</th><th>Groupe</th><th>Statut</th></tr></thead>
+                <tbody>
+                  <tr v-for="st in pilotageStudents.items" :key="st.inscription_id">
+                    <td class="eni-ref-code">{{ st.matricule }}</td>
+                    <td>{{ st.nom }} {{ st.prenoms }}</td>
+                    <td>{{ st.annee }}</td>
+                    <td>{{ st.filiere }}<span v-if="st.parcours"> · {{ st.parcours }}</span></td>
+                    <td>{{ st.classe_code }}</td>
+                    <td>{{ st.groupe_code ?? '—' }}</td>
+                    <td><StatusBadge :status="st.statut_inscription" /></td>
+                  </tr>
+                </tbody>
+              </table>
+              <div class="d-flex justify-content-between align-items-center small text-muted">
+                <span>{{ pilotageStudents.total }} inscription(s)</span>
+                <div class="d-flex gap-1">
+                  <button class="btn btn-sm btn-outline-secondary" type="button" :disabled="studentFilters.page === 0" @click="studentFilters.page--; loadPilotage()">Précédent</button>
+                  <button class="btn btn-sm btn-outline-secondary" type="button" :disabled="(studentFilters.page + 1) * 10 >= pilotageStudents.total" @click="studentFilters.page++; loadPilotage()">Suivant</button>
+                </div>
+              </div>
+            </div>
+            <p v-else class="text-muted small mb-0">Aucune inscription ne correspond aux filtres sélectionnés.</p>
+          </div>
+        </div>
+
+        <div v-if="pilotageProgression" class="col-12">
+          <div class="sky-panel">
+            <div class="table-title mb-2">Progression de saisie des notes</div>
+            <div v-if="pilotageProgression.items.length" class="table-responsive">
+              <table class="sky-table table table-sm align-middle mb-0">
+                <thead><tr><th>EC</th><th>Évaluation</th><th>Enseignant</th><th>Reçues / Attendues</th><th>Abs. justifiées</th><th>Soumission</th></tr></thead>
+                <tbody>
+                  <tr v-for="ev in pilotageProgression.items" :key="ev.evaluation_id">
+                    <td>{{ ev.code_ec }} · {{ ev.programme_code }}</td>
+                    <td>{{ ev.evaluation_libelle }}</td>
+                    <td>{{ ev.enseignant }}</td>
+                    <td>{{ ev.recus }} / {{ ev.attendus }}</td>
+                    <td>{{ ev.absences_justifiees }}</td>
+                    <td><StatusBadge :status="ev.statut_soumission" /></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p v-else class="text-muted small mb-0">Aucune évaluation enregistrée pour ce département.</p>
           </div>
         </div>
       </div>

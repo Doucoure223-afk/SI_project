@@ -42,9 +42,13 @@ const gradeAppeals = ref<StudentGradeAppeal[]>([])
 const announcements = ref<StudentAnnouncement[]>([])
 const timetable = ref<StudentTimetableSession[]>([])
 const notifications = ref<PortalNotification[]>([])
-const activeModule = ref<'requests' | 'announcements' | 'timetable' | 'notifications'>('requests')
+const studentProfile = ref<Awaited<ReturnType<typeof studentPortalApi.profile>> | null>(null)
+const studentEnrollments = ref<Awaited<ReturnType<typeof studentPortalApi.enrollments>>>([])
+const studentAbsences = ref<Awaited<ReturnType<typeof studentPortalApi.absences>>>([])
+const activeModule = ref<'requests' | 'scolarite' | 'announcements' | 'timetable' | 'notifications'>('requests')
 const studentModules = [
   { key: 'requests', label: 'Mes demandes' },
+  { key: 'scolarite', label: 'Ma scolarité' },
   { key: 'announcements', label: 'Annonces' },
   { key: 'timetable', label: 'Emploi du temps' },
   { key: 'notifications', label: 'Notifications' },
@@ -92,6 +96,9 @@ async function connect() {
     announcements.value = studentAnnouncements
     timetable.value = studentTimetable
     notifications.value = studentNotifications
+    studentProfile.value = null
+    studentEnrollments.value = []
+    studentAbsences.value = []
     form.value.typeId = references.requestTypes[0]?.id ?? ''
     form.value.departmentId = references.departments[0]?.id ?? ''
     form.value.academicYearId = references.academicYears[0]?.id ?? ''
@@ -102,6 +109,24 @@ async function connect() {
     error.value = reason instanceof Error ? reason.message : 'Connexion impossible.'
   } finally {
     loading.value = false
+  }
+}
+
+async function openStudentModule(key: typeof activeModule.value) {
+  activeModule.value = key
+  if (key === 'scolarite' && !studentProfile.value) {
+    try {
+      const [profileData, enrollmentsData, absencesData] = await Promise.all([
+        studentPortalApi.profile(),
+        studentPortalApi.enrollments(),
+        studentPortalApi.absences(),
+      ])
+      studentProfile.value = profileData
+      studentEnrollments.value = enrollmentsData
+      studentAbsences.value = absencesData
+    } catch (reason) {
+      error.value = reason instanceof Error ? reason.message : 'Chargement de la scolarité impossible.'
+    }
   }
 }
 
@@ -316,7 +341,7 @@ function statusLabel(status: string) {
         type="button"
         class="btn btn-sm"
         :class="activeModule === item.key ? 'btn-primary' : 'btn-outline-secondary'"
-        @click="activeModule = item.key"
+        @click="openStudentModule(item.key)"
       >{{ item.label }}<span v-if="item.key === 'notifications' && notifications.some((notice) => notice.statut !== 'LUE')" class="ms-1">({{ notifications.filter((notice) => notice.statut !== 'LUE').length }})</span></button>
     </nav>
 
@@ -554,6 +579,100 @@ function statusLabel(status: string) {
         </section>
       </div>
     </section>
+
+        <section v-else-if="activeModule === 'scolarite'" class="row g-3">
+          <div class="col-12">
+            <div class="sky-panel">
+              <h2 class="h5">Ma situation de scolarité</h2>
+              <div v-if="studentProfile" class="row g-3 mt-1">
+                <div class="col-md-4">
+                  <div class="small text-muted">Identité</div>
+                  <div><strong>{{ studentProfile.student.prenoms }} {{ studentProfile.student.nom }}</strong></div>
+                  <div class="small text-muted">Matricule : {{ studentProfile.student.matricule }}</div>
+                </div>
+                <div v-if="studentProfile.currentEnrollment" class="col-md-8">
+                  <div class="small text-muted">Inscription active ({{ studentProfile.currentEnrollment.annee }})</div>
+                  <div>
+                    <strong>{{ studentProfile.currentEnrollment.filiere }}</strong>
+                    <span v-if="studentProfile.currentEnrollment.parcours"> · {{ studentProfile.currentEnrollment.parcours }}</span>
+                    — {{ studentProfile.currentEnrollment.classe_code }} ({{ studentProfile.currentEnrollment.classe }})
+                  </div>
+                  <div class="small text-muted">
+                    Programme : {{ studentProfile.currentEnrollment.programme_code }} ({{ studentProfile.currentEnrollment.programme_version }})
+                    · Statut : <strong>{{ studentProfile.currentEnrollment.statut }}</strong>
+                    <span v-if="studentProfile.currentEnrollment.groupe"> · Groupe : {{ studentProfile.currentEnrollment.groupe }}</span>
+                  </div>
+                </div>
+                <div v-else class="col-md-8">
+                  <p class="text-muted mb-0">Aucune inscription pédagogique active trouvée.</p>
+                </div>
+              </div>
+              <p v-else class="text-muted mb-0">Informations de profil indisponibles.</p>
+            </div>
+          </div>
+
+          <div class="col-lg-7">
+            <div class="sky-panel h-100">
+              <h2 class="h5">UE / EC inscrits</h2>
+              <div v-if="studentProfile?.enrolledCourses.length" class="table-responsive">
+                <table class="sky-table table table-sm align-middle">
+                  <thead><tr><th>UE</th><th>EC</th><th>Crédits</th><th>Coeff.</th><th>Statut</th></tr></thead>
+                  <tbody>
+                    <tr v-for="ec in studentProfile.enrolledCourses" :key="ec.inscription_ec_id">
+                      <td>{{ ec.code_ue }}</td>
+                      <td>{{ ec.code_ec }} · {{ ec.ec_intitule }}</td>
+                      <td>{{ ec.credits }}</td>
+                      <td>{{ ec.coefficient }}</td>
+                      <td>{{ ec.statut_inscription_ec }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p v-else class="text-muted mb-0">Aucun EC inscrit pour la période active.</p>
+            </div>
+          </div>
+
+          <div class="col-lg-5">
+            <div class="sky-panel h-100">
+              <h2 class="h5">Absences enregistrées</h2>
+              <div v-if="studentAbsences.length" class="table-responsive">
+                <table class="sky-table table table-sm align-middle">
+                  <thead><tr><th>EC / Évaluation</th><th>Statut</th><th>Motif</th></tr></thead>
+                  <tbody>
+                    <tr v-for="abs in studentAbsences" :key="abs.id">
+                      <td>{{ abs.code_ec }} · {{ abs.evaluation_libelle }}</td>
+                      <td>{{ abs.statut_absence }}</td>
+                      <td>{{ abs.motif ?? '—' }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p v-else class="text-muted mb-0">Aucune absence enregistrée.</p>
+            </div>
+          </div>
+
+          <div class="col-12">
+            <div class="sky-panel">
+              <h2 class="h5">Historique des inscriptions</h2>
+              <div v-if="studentEnrollments.length" class="table-responsive">
+                <table class="sky-table table table-sm align-middle">
+                  <thead><tr><th>Année</th><th>N° inscription</th><th>Formation</th><th>Classe</th><th>Programme</th><th>Statut</th></tr></thead>
+                  <tbody>
+                    <tr v-for="enr in studentEnrollments" :key="enr.id">
+                      <td>{{ enr.annee }}</td>
+                      <td class="eni-ref-code" :title="enr.numero_inscription">{{ enr.numero_inscription }}</td>
+                      <td>{{ enr.filiere }}<span v-if="enr.parcours"> · {{ enr.parcours }}</span></td>
+                      <td>{{ enr.classe_code }}</td>
+                      <td>{{ enr.programme_code }}</td>
+                      <td>{{ enr.statut }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p v-else class="text-muted mb-0">Aucun historique d’inscription.</p>
+            </div>
+          </div>
+        </section>
 
         <section v-else-if="activeModule === 'announcements'" class="sky-panel">
           <h2 class="h5">Annonces publiées</h2>

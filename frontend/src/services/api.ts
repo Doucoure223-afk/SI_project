@@ -107,6 +107,68 @@ export const teacherPortalApi = {
       { method: 'POST' },
     ),
   submissions: () => request<Record<string, unknown>[]>('/enseignants/me/soumissions'),
+  courseRoster: (ueElementId: string) =>
+    request<{
+      inscription_ec_id: string
+      student_id: string
+      matricule: string
+      nom: string
+      prenoms: string
+      classe_code: string
+      groupe_code: string | null
+    }[]>(`/enseignants/me/cours/${ueElementId}/inscrits`),
+  authorizations: () =>
+    request<{
+      id: string
+      evaluation_id: string
+      evaluation: string
+      course_code: string
+      motif: string
+      date_debut: string
+      date_expiration: string
+      date_fermeture: string | null
+      active: boolean
+    }[]>('/enseignants/me/autorisations'),
+  downloadTemplate: async (evaluationId: string) => {
+    const response = await fetch(`${apiUrl}/enseignants/me/evaluations/${evaluationId}/modele`, {
+      headers: authorization ? { Authorization: authorization } : {},
+    })
+    if (!response.ok) throw new Error(`Téléchargement impossible (HTTP ${response.status}).`)
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `modele-notes-${evaluationId.slice(0, 8)}.csv`
+    link.click()
+    URL.revokeObjectURL(url)
+  },
+  previewImport: async (evaluationId: string, file: File) => {
+    const data = new FormData()
+    data.append('file', file)
+    const response = await fetch(`${apiUrl}/enseignants/me/evaluations/${evaluationId}/import/preview`, {
+      method: 'POST',
+      headers: authorization ? { Authorization: authorization } : {},
+      body: data,
+    })
+    if (!response.ok) throw new Error((await response.text()) || `Prévisualisation impossible (HTTP ${response.status}).`)
+    return response.json() as Promise<{
+      validCount: number
+      blockingErrors: { line: number; message: string }[]
+      warnings: { line: number; matricule?: string; message: string }[]
+      previewRows: { line: number; matricule: string; nom: string; prenoms: string; score: number | string; absenceStatus: string }[]
+    }>
+  },
+  confirmImport: async (evaluationId: string, file: File) => {
+    const data = new FormData()
+    data.append('file', file)
+    const response = await fetch(`${apiUrl}/enseignants/me/evaluations/${evaluationId}/import`, {
+      method: 'POST',
+      headers: authorization ? { Authorization: authorization } : {},
+      body: data,
+    })
+    if (!response.ok) throw new Error((await response.text()) || `Import impossible (HTTP ${response.status}).`)
+    return response.json() as Promise<{ saved: number; status: string }>
+  },
 }
 
 export type Dashboard = {
@@ -257,6 +319,74 @@ export const departmentApi = {
   references: (id: string) => request<DepartmentReferences>(`/departements/${id}/references`),
   programmes: (id: string) => request<DepartmentProgram[]>(`/departements/${id}/programmes`),
   assignments: (id: string) => request<DepartmentAssignment[]>(`/departements/${id}/affectations`),
+  pilotageHeadcounts: (id: string, params?: { anneeId?: string; filiereId?: string; classeId?: string; statut?: string }) => {
+    const q = new URLSearchParams()
+    if (params?.anneeId) q.set('anneeId', params.anneeId)
+    if (params?.filiereId) q.set('filiereId', params.filiereId)
+    if (params?.classeId) q.set('classeId', params.classeId)
+    if (params?.statut) q.set('statut', params.statut)
+    const qs = q.toString()
+    return request<{
+      totalActifs: number
+      dossiersIncomplets: number
+      statutFiltre: string
+      parFiliere: { id: string; code: string; label: string; total: number }[]
+      parClasse: { id: string; code: string; label: string; niveau: number; total: number }[]
+      parGroupe: { code: string; label: string; total: number }[]
+      evolutionAnnuelle: { id: string; annee: string; total: number }[]
+    }>(`/departements/${id}/pilotage/effectifs${qs ? `?${qs}` : ''}`)
+  },
+  pilotageStudents: (id: string, params?: { filiereId?: string; classeId?: string; statut?: string; q?: string; page?: number; size?: number }) => {
+    const query = new URLSearchParams()
+    if (params?.filiereId) query.set('filiereId', params.filiereId)
+    if (params?.classeId) query.set('classeId', params.classeId)
+    if (params?.statut) query.set('statut', params.statut)
+    if (params?.q) query.set('q', params.q)
+    if (params?.page !== undefined) query.set('page', String(params.page))
+    if (params?.size !== undefined) query.set('size', String(params.size))
+    const qs = query.toString()
+    return request<{
+      items: {
+        inscription_id: string
+        numero_inscription: string
+        statut_inscription: string
+        etudiant_id: string
+        matricule: string
+        nom: string
+        prenoms: string
+        annee: string
+        filiere: string
+        parcours: string | null
+        classe_code: string
+        classe: string
+        niveau: number
+        groupe_code: string | null
+        programme_code: string
+      }[]
+      total: number
+      page: number
+      size: number
+    }>(`/departements/${id}/pilotage/etudiants${qs ? `?${qs}` : ''}`)
+  },
+  pilotageGradeProgression: (id: string, page = 0, size = 25) =>
+    request<{
+      items: {
+        evaluation_id: string
+        evaluation_libelle: string
+        date_evaluation: string
+        code_ec: string
+        ec_intitule: string
+        programme_code: string
+        enseignant: string
+        statut_soumission: string
+        attendus: number
+        recus: number
+        absences_justifiees: number
+      }[]
+      total: number
+      page: number
+      size: number
+    }>(`/departements/${id}/pilotage/progression-notes?page=${page}&size=${size}`),
   enrollmentReferences: (id: string) => request<EnrollmentReferences>(`/departements/${id}/scolarite/references`),
   studentRecords: (id: string) => request<DepartmentStudentRecord[]>(`/departements/${id}/scolarite/dossiers`),
   enrollments: (id: string) => request<DepartmentEnrollment[]>(`/departements/${id}/scolarite/inscriptions`),
@@ -897,6 +1027,30 @@ export const studentPortalApi = {
   announcements: () => request<StudentAnnouncement[]>('/etudiants/me/annonces'),
   timetable: () => request<StudentTimetableSession[]>('/etudiants/me/emploi-du-temps'),
   notifications: () => request<PortalNotification[]>('/etudiants/me/notifications'),
+  profile: () => request<{
+    student: { id: string; matricule: string; nom: string; prenoms: string; email: string | null; telephone: string | null; statut: string }
+    currentEnrollment: {
+      inscription_id: string; numero_inscription: string; date_inscription: string; statut: string;
+      annee: string; departement_code: string; departement: string; filiere: string; parcours: string | null;
+      classe_code: string; classe: string; cycle: string; niveau: number; groupe_code: string | null; groupe: string | null;
+      programme_code: string; programme_version: string
+    } | null
+    enrolledCourses: {
+      inscription_ec_id: string; statut_inscription_ec: string; origine: string;
+      code_ue: string; ue_intitule: string; code_ec: string; ec_intitule: string;
+      credits: number; coefficient: number
+    }[]
+  }>('/etudiants/me/profil'),
+  enrollments: () => request<{
+    id: string; numero_inscription: string; date_inscription: string; statut: string;
+    annee: string; departement: string; filiere: string; parcours: string | null;
+    classe_code: string; classe: string; niveau: number; groupe_code: string | null;
+    programme_code: string; programme_version: string
+  }[]>('/etudiants/me/inscriptions'),
+  absences: () => request<{
+    id: string; statut_absence: string; motif: string | null; date_enregistrement: string;
+    evaluation_libelle: string; date_evaluation: string; code_ec: string; ec_intitule: string
+  }[]>('/etudiants/me/absences'),
   markNotificationRead: (notificationId: string) =>
     request<{ id: string; status: string }>(`/etudiants/me/notifications/${notificationId}/lecture`, { method: 'PUT' }),
   createRequest: (payload: {

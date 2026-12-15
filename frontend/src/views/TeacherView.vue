@@ -35,6 +35,11 @@ const courses = ref<TeacherCourse[]>([])
 const evaluations = ref<TeacherEvaluation[]>([])
 const schedule = ref<TeacherScheduleItem[]>([])
 const submissions = ref<Record<string, unknown>[]>([])
+const authorizations = ref<Awaited<ReturnType<typeof teacherPortalApi.authorizations>>>([])
+const selectedRosterCourse = ref<TeacherCourse | null>(null)
+const rosterRows = ref<Awaited<ReturnType<typeof teacherPortalApi.courseRoster>>>([])
+const importFile = ref<File | null>(null)
+const importPreview = ref<Awaited<ReturnType<typeof teacherPortalApi.previewImport>> | null>(null)
 const selectedEvaluationId = ref('')
 const gradeRows = ref<TeacherGradeRow[]>([])
 const gradeDrafts = reactive<Record<string, GradeDraft>>({})
@@ -42,6 +47,9 @@ const view = ref<'cours' | 'planning' | 'notes'>('cours')
 
 const selectedEvaluation = computed(() =>
   evaluations.value.find((evaluation) => evaluation.id === selectedEvaluationId.value) ?? null,
+)
+const activeAuthorization = computed(() =>
+  authorizations.value.find((a) => a.active && a.evaluation_id === selectedEvaluation.value?.id) ?? null,
 )
 const replacementOptions = computed(() => evaluations.value.filter((evaluation) =>
   evaluation.id !== selectedEvaluationId.value
@@ -54,18 +62,20 @@ async function loadWorkspace() {
   loading.value = true
   error.value = ''
   try {
-    const [nextProfile, nextCourses, nextEvaluations, nextSchedule, nextSubmissions] = await Promise.all([
+    const [nextProfile, nextCourses, nextEvaluations, nextSchedule, nextSubmissions, nextAuthorizations] = await Promise.all([
       teacherPortalApi.profile(),
       teacherPortalApi.courses(),
       teacherPortalApi.evaluations(),
       teacherPortalApi.schedule(),
       teacherPortalApi.submissions(),
+      typeof teacherPortalApi.authorizations === 'function' ? teacherPortalApi.authorizations().catch(() => []) : Promise.resolve([]),
     ])
     profile.value = nextProfile
     courses.value = nextCourses
     evaluations.value = nextEvaluations
     schedule.value = nextSchedule
     submissions.value = nextSubmissions
+    authorizations.value = nextAuthorizations
     authenticated.value = true
   } catch (reason) {
     authenticated.value = false
@@ -82,7 +92,52 @@ async function connect() {
   await loadWorkspace()
 }
 
+async function openCourseRoster(course: TeacherCourse) {
+  selectedRosterCourse.value = course
+  rosterRows.value = []
+  error.value = ''
+  try {
+    rosterRows.value = await teacherPortalApi.courseRoster(course.course_unit_id)
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Chargement de la liste des inscrits impossible.'
+  }
+}
+
+async function handleImportFileSelect(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0] ?? null
+  importFile.value = file
+  importPreview.value = null
+  if (!file || !selectedEvaluationId.value) return
+  error.value = ''
+  try {
+    importPreview.value = await teacherPortalApi.previewImport(selectedEvaluationId.value, file)
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Analyse du fichier impossible.'
+  }
+}
+
+async function confirmCsvImport() {
+  if (!selectedEvaluationId.value || !importFile.value) return
+  saving.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const res = await teacherPortalApi.confirmImport(selectedEvaluationId.value, importFile.value)
+    notice.value = `Import brouillon effectué (${res.saved} note(s)). Vérifiez puis soumettez au chef de département.`
+    importFile.value = null
+    importPreview.value = null
+    await selectEvaluation(selectedEvaluationId.value)
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Import impossible.'
+  } finally {
+    saving.value = false
+  }
+}
+
 async function selectEvaluation(evaluationId: string) {
+  importFile.value = null
+  importPreview.value = null
   selectedEvaluationId.value = evaluationId
   gradeRows.value = []
   for (const key of Object.keys(gradeDrafts)) delete gradeDrafts[key]
@@ -307,7 +362,7 @@ function disconnect() {
         <h2 class="h5">Mes affectations actives</h2>
         <div class="table-responsive">
           <table class="sky-table table table-sm">
-            <thead><tr><th>Cours</th><th>Classe / programme</th><th>Département</th><th>Rôle</th><th>Étudiants inscrits</th></tr></thead>
+            <thead><tr><th>Cours</th><th>Classe / programme</th><th>Département</th><th>Rôle</th><th>Étudiants inscrits</th><th>Inscrits</th></tr></thead>
             <tbody>
               <tr v-for="course in courses" :key="course.assignment_id">
                 <td>{{ course.course_code }} · {{ course.course_label }}</td>
@@ -315,10 +370,33 @@ function disconnect() {
                 <td>{{ course.department_label }}</td>
                 <td>{{ course.duty }}</td>
                 <td>{{ course.enrolled_students }}</td>
+                <td>
+                  <button class="btn btn-sm btn-outline-primary" type="button" @click="openCourseRoster(course)">Voir inscrits</button>
+                </td>
               </tr>
-              <tr v-if="!courses.length"><td colspan="5" class="text-center text-muted">Aucune affectation active.</td></tr>
+              <tr v-if="!courses.length"><td colspan="6" class="text-center text-muted">Aucune affectation active.</td></tr>
             </tbody>
           </table>
+        </div>
+        <div v-if="selectedRosterCourse" class="mt-3 p-3 border rounded bg-light">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <strong>Liste officielle des inscrits — {{ selectedRosterCourse.course_code }} · {{ selectedRosterCourse.course_label }}</strong>
+            <button class="btn btn-sm btn-outline-secondary" type="button" @click="selectedRosterCourse = null">Fermer</button>
+          </div>
+          <div v-if="rosterRows.length" class="table-responsive">
+            <table class="sky-table table table-sm mb-0">
+              <thead><tr><th>Matricule</th><th>Nom &amp; prénoms</th><th>Classe</th><th>Groupe</th></tr></thead>
+              <tbody>
+                <tr v-for="r in rosterRows" :key="r.inscription_ec_id">
+                  <td class="eni-ref-code">{{ r.matricule }}</td>
+                  <td>{{ r.nom }} {{ r.prenoms }}</td>
+                  <td>{{ r.classe_code }}</td>
+                  <td>{{ r.groupe_code ?? '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-else class="small text-muted mb-0">Aucun étudiant inscrit activement à cet EC.</p>
         </div>
         <h2 class="h5 mt-4">Évaluations</h2>
         <div class="table-responsive">
@@ -373,6 +451,32 @@ function disconnect() {
           <p class="small" :class="selectedEvaluation.open_campaigns ? 'text-success' : 'text-warning'">
             {{ selectedEvaluation.open_campaigns ? 'Campagne ouverte : saisie et soumission autorisées.' : 'Campagne fermée : une autorisation temporaire du chef est nécessaire.' }}
           </p>
+          <div v-if="activeAuthorization" class="alert alert-info py-2 small">
+            Autorisation temporaire active pour cette évaluation (jusqu’au {{ formatDateTime(activeAuthorization.date_expiration) }}).
+          </div>
+          <div class="d-flex flex-wrap align-items-center gap-2 mb-3 p-2 border rounded bg-light">
+            <button class="btn btn-sm btn-outline-secondary" type="button" @click="teacherPortalApi.downloadTemplate(selectedEvaluation.id)">
+              <i class="fas fa-download me-1" />Télécharger modèle CSV
+            </button>
+            <label class="btn btn-sm btn-outline-primary mb-0">
+              <i class="fas fa-file-csv me-1" />Importer CSV (aperçu)
+              <input type="file" accept=".csv,text/csv" class="d-none" @change="handleImportFileSelect" />
+            </label>
+          </div>
+          <div v-if="importPreview" class="mb-3 p-3 border rounded">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <strong>Aperçu de l’import ({{ importPreview.validCount }} note(s) valide(s))</strong>
+              <button class="btn btn-sm btn-primary" type="button" :disabled="saving || importPreview.blockingErrors.length > 0 || importPreview.validCount === 0" @click="confirmCsvImport">
+                Confirmer l’import (brouillon)
+              </button>
+            </div>
+            <ul v-if="importPreview.blockingErrors.length" class="text-danger small mb-2">
+              <li v-for="(err, idx) in importPreview.blockingErrors" :key="idx">Ligne {{ err.line }} : {{ err.message }}</li>
+            </ul>
+            <ul v-if="importPreview.warnings.length" class="text-warning small mb-0">
+              <li v-for="(w, idx) in importPreview.warnings" :key="idx">{{ w.message }}</li>
+            </ul>
+          </div>
           <p v-if="selectedEvaluation.session === 'EXCEPTIONNELLE'" class="small text-info">
             Associez chaque note à l’évaluation manquée correspondante; seule une absence justifiée peut être remplacée.
           </p>

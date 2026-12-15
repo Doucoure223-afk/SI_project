@@ -1009,6 +1009,136 @@ class EniabtSiApiApplicationTests {
 						UUID.randomUUID(), progA));
 	}
 
+	@Test
+	void pilotageAndStudentAcademicProfileEndpointsEnforceScopeAndReturnRealData() throws Exception {
+		String deptId = "00000000-0000-0000-0000-000000000010";
+		mockMvc.perform(get("/api/departements/" + deptId + "/pilotage/effectifs")
+				.with(httpBasic("admin", "change-me")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.totalActifs").isNumber())
+				.andExpect(jsonPath("$.parFiliere").isArray())
+				.andExpect(jsonPath("$.parClasse").isArray());
+
+		mockMvc.perform(get("/api/departements/" + deptId + "/pilotage/etudiants?page=0&size=10")
+				.with(httpBasic("admin", "change-me")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items").isArray())
+				.andExpect(jsonPath("$.total").isNumber());
+
+		mockMvc.perform(get("/api/departements/" + deptId + "/pilotage/progression-notes?page=0&size=10")
+				.with(httpBasic("admin", "change-me")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items").isArray());
+
+		// Un étudiant ne peut pas accéder au pilotage départemental
+		String suffix = UUID.randomUUID().toString().substring(0, 8);
+		UUID studentId = UUID.randomUUID();
+		UUID userId = UUID.randomUUID();
+		String stuLogin = "pa03stu-" + suffix;
+		jdbc.update("insert into etudiant (id, matricule, nom, prenoms, statut) values (?, ?, 'Pa03', 'Student', 'ACTIF')",
+				studentId, "PA03-" + suffix);
+		jdbc.update("insert into utilisateur (id, etudiant_id, login, email, mot_de_passe_hash, statut) values (?, ?, ?, ?, '{noop}test-password', 'ACTIF')",
+				userId, studentId, stuLogin, stuLogin + "@example.test");
+		jdbc.update("insert into utilisateur_role (utilisateur_id, role_id, date_debut) select ?, id, current_date from role where code = 'ETUDIANT'",
+				userId);
+
+		mockMvc.perform(get("/api/departements/" + deptId + "/pilotage/effectifs")
+				.with(httpBasic(stuLogin, "test-password")))
+				.andExpect(status().isForbidden());
+		mockMvc.perform(get("/api/etudiants/me/profil")
+				.with(httpBasic(stuLogin, "test-password")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.student.matricule").value("PA03-" + suffix));
+		mockMvc.perform(get("/api/etudiants/me/inscriptions")
+				.with(httpBasic(stuLogin, "test-password")))
+				.andExpect(status().isOk());
+		mockMvc.perform(get("/api/etudiants/me/absences")
+				.with(httpBasic(stuLogin, "test-password")))
+				.andExpect(status().isOk());
+	}
+
+	@Test
+	void teacherRosterTemplateAndControlledCsvImportEnforceSecurityAndValidation() throws Exception {
+		String suffix = UUID.randomUUID().toString().substring(0, 8);
+		UUID teacherId = UUID.randomUUID();
+		UUID teacherUserId = UUID.randomUUID();
+		String teacherLogin = "pa04ens-" + suffix;
+		jdbc.update("insert into enseignant (id, matricule_enseignant, nom, prenoms, statut) values (?, ?, 'Pa04', 'Teacher', 'ACTIF')",
+				teacherId, "ENS-PA04-" + suffix);
+		jdbc.update("insert into utilisateur (id, enseignant_id, login, email, mot_de_passe_hash, statut) values (?, ?, ?, ?, '{noop}test-password', 'ACTIF')",
+				teacherUserId, teacherId, teacherLogin, teacherLogin + "@example.test");
+		jdbc.update("insert into utilisateur_role (utilisateur_id, role_id, date_debut) select ?, id, current_date from role where code = 'ENSEIGNANT'",
+				teacherUserId);
+
+		UUID ueElementId = jdbc.queryForObject("select id from ue_element limit 1", UUID.class);
+
+		// Enseignant non affecté à ueElementId -> 404
+		mockMvc.perform(get("/api/enseignants/me/cours/" + ueElementId + "/inscrits")
+				.with(httpBasic(teacherLogin, "test-password")))
+				.andExpect(status().isNotFound());
+
+		// Créer affectation, campagne ouverte, évaluation et étudiant inscrit
+		UUID assignmentId = UUID.randomUUID();
+		UUID campaignId = UUID.randomUUID();
+		UUID evalId = UUID.randomUUID();
+		UUID stuId = UUID.randomUUID();
+		UUID inscId = UUID.randomUUID();
+		UUID inscEcId = UUID.randomUUID();
+		String mat = "PA04STU-" + suffix;
+		jdbc.update("insert into affectation_enseignement (id, enseignant_id, ue_element_id, date_debut, role_enseignement, statut) values (?, ?, ?, current_date, 'TITULAIRE', 'ACTIVE')",
+				assignmentId, teacherId, ueElementId);
+		jdbc.update("insert into campagne_saisie (id, libelle, annee_id, date_ouverture, date_fermeture, perimetre_json, statut) values (?, ?, '00000000-0000-0000-0000-000000000020', now() - interval '1 day', now() + interval '5 day', '{\"departmentId\":\"00000000-0000-0000-0000-000000000010\"}', 'OUVERTE')",
+				campaignId, "Campagne PA04 " + suffix);
+		jdbc.update("insert into evaluation (id, affectation_id, type_evaluation_id, libelle, date_evaluation, bareme, session, statut) values (?, ?, (select id from type_evaluation where code='DEVOIR' limit 1), 'Devoir PA04', now(), 20, 'NORMALE', 'BROUILLON')",
+				evalId, assignmentId);
+		jdbc.update("insert into etudiant (id, matricule, nom, prenoms, statut) values (?, ?, 'Diarra', 'Kadi', 'ACTIF')", stuId, mat);
+		jdbc.update("insert into inscription_pedagogique (id, etudiant_id, promotion_id, programme_id, date_inscription, statut, numero_inscription) values (?, ?, '00000000-0000-0000-0000-000000000041', '00000000-0000-0000-0000-000000000050', current_date, 'VALIDEE', ?)",
+				inscId, stuId, "INS-PA04-" + suffix);
+		jdbc.update("insert into inscription_ec (id, inscription_id, ue_element_id, statut, origine) values (?, ?, ?, 'INSCRITE', 'OBLIGATOIRE')",
+				inscEcId, inscId, ueElementId);
+
+		mockMvc.perform(get("/api/enseignants/me/cours/" + ueElementId + "/inscrits")
+				.with(httpBasic(teacherLogin, "test-password")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].matricule").value(mat));
+
+		mockMvc.perform(get("/api/enseignants/me/evaluations/" + evalId + "/modele")
+				.with(httpBasic(teacherLogin, "test-password")))
+				.andExpect(status().isOk())
+				.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+						.string(org.hamcrest.Matchers.containsString(mat)));
+
+		// Prévisualisation avec erreurs bloquantes (hors barème, doublon, mauvais étudiant)
+		String badCsv = "#ENI_ABT_MODELE_V1;evaluation_id=" + UUID.randomUUID() + "\n"
+				+ "inscription_ec_id;matricule;nom;prenoms;note_sur_20;statut_absence;motif\n"
+				+ inscEcId + ";" + mat + ";Diarra;Kadi;25;AUCUNE;\n"
+				+ inscEcId + ";" + mat + ";Diarra;Kadi;14;AUCUNE;\n"
+				+ ";INCONNU-999;X;Y;12;AUCUNE;\n";
+		var badFile = new org.springframework.mock.web.MockMultipartFile("file", "notes.csv", "text/csv", badCsv.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+		mockMvc.perform(multipart("/api/enseignants/me/evaluations/" + evalId + "/import/preview")
+				.file(badFile)
+				.with(httpBasic(teacherLogin, "test-password")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.blockingErrors.length()").value(4));
+
+		mockMvc.perform(multipart("/api/enseignants/me/evaluations/" + evalId + "/import")
+				.file(badFile)
+				.with(httpBasic(teacherLogin, "test-password")))
+				.andExpect(status().isBadRequest());
+
+		// Import valide en brouillon + audit
+		String goodCsv = "#ENI_ABT_MODELE_V1;evaluation_id=" + evalId + "\n"
+				+ "inscription_ec_id;matricule;nom;prenoms;note_sur_20;statut_absence;motif\n"
+				+ inscEcId + ";" + mat + ";Diarra;Kadi;15.50;AUCUNE;\n";
+		var goodFile = new org.springframework.mock.web.MockMultipartFile("file", "notes.csv", "text/csv", goodCsv.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+		mockMvc.perform(multipart("/api/enseignants/me/evaluations/" + evalId + "/import")
+				.file(goodFile)
+				.with(httpBasic(teacherLogin, "test-password")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.saved").value(1))
+				.andExpect(jsonPath("$.status").value("BROUILLON"));
+	}
+
 	private void insertValidatedGrade(
 			UUID evaluationId, UUID assignmentId, UUID typeId, UUID enrollmentCourseId,
 			String label, String session, String value) {
