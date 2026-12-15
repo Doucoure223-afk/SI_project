@@ -110,6 +110,9 @@ public class AdministrationController {
     if ("utilisateur".equals(resource) || "utilisateur_role".equals(resource)) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Utilisez les opérations sécurisées de gestion des comptes.");
     }
+    if ("journal_audit".equals(resource)) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Le journal d’audit est en lecture seule.");
+    }
   }
   private ResponseStatusException notFound(String resource, UUID id) { return new ResponseStatusException(HttpStatus.NOT_FOUND, resource + " " + id + " introuvable."); }
   private ResponseStatusException badRequest(String message) { return new ResponseStatusException(HttpStatus.BAD_REQUEST, message); }
