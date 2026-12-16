@@ -1101,3 +1101,153 @@ export const studentPortalApi = {
   },
 }
 
+export type IamUserSummary = {
+  id: string
+  login: string
+  email: string
+  statut: string
+  derniere_connexion: string | null
+  etudiant_id: string | null
+  enseignant_id: string | null
+  nom: string | null
+  prenoms: string | null
+  matricule: string | null
+  roles: string | null
+  departments: string | null
+}
+
+export type IamRoleCatalogItem = {
+  id: string
+  code: string
+  libelle: string
+  description: string
+  permissions: { code: string; libelle: string; categorie: string }[]
+}
+
+export type IamUserDetail = {
+  user: IamUserSummary & { profil_type: string }
+  roles: {
+    id: string
+    role_id: string
+    code: string
+    libelle: string
+    date_debut: string
+    date_fin: string | null
+    active: boolean
+  }[]
+  permissions: { code: string; libelle: string; categorie: string }[]
+  responsibilities: {
+    id: string
+    departement_id: string
+    department_code: string
+    department_label: string
+    date_debut: string
+    date_fin: string | null
+    reference_nomination: string | null
+    statut: string
+  }[]
+  auditHistory: {
+    id: string
+    action: string
+    objet_type: string
+    objet_id: string | null
+    date_action: string
+    motif: string | null
+    actor_login: string | null
+  }[]
+}
+
+export type AuditLogItem = {
+  id: string
+  utilisateur_id: string | null
+  actor_login: string | null
+  action: string
+  objet_type: string
+  objet_id: string | null
+  date_action: string
+  motif: string | null
+}
+
+export const authApi = {
+  me: () =>
+    request<{
+      id: string
+      login: string
+      email: string
+      statut: string
+      nom: string
+      prenoms: string
+      roles: string[]
+      permissions: string[]
+      departments: { id: string; departement_id: string; code: string; libelle: string }[]
+    }>('/auth/me'),
+  confirmPasswordReset: (token: string, newPassword: string) =>
+    request<{ status: string; login: string }>('/auth/password-reset/confirm', {
+      method: 'POST',
+      body: JSON.stringify({ token, newPassword }),
+    }),
+}
+
+export const iamAdminApi = {
+  listUsers: (params: { q?: string; role?: string; departmentId?: string; status?: string; page?: number; size?: number }) => {
+    const search = new URLSearchParams()
+    if (params.q) search.set('q', params.q)
+    if (params.role) search.set('role', params.role)
+    if (params.departmentId) search.set('departmentId', params.departmentId)
+    if (params.status) search.set('status', params.status)
+    search.set('page', String(params.page ?? 0))
+    search.set('size', String(params.size ?? 15))
+    return request<{ items: IamUserSummary[]; total: number; page: number; size: number }>(`/admin/iam/users?${search}`)
+  },
+  userDetail: (userId: string) => request<IamUserDetail>(`/admin/iam/users/${userId}`),
+  rolesCatalog: () => request<IamRoleCatalogItem[]>('/admin/iam/roles'),
+  createUser: (payload: { login: string; email: string; initialPassword: string; roleCode: string }) =>
+    request<{ id: string; login: string; role: string; statut: string }>('/admin/iam/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateUser: (userId: string, payload: { email?: string; statut?: string }) =>
+    request<{ id: string; login: string; email: string; statut: string }>(`/admin/iam/users/${userId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  grantRole: (userId: string, payload: { roleCode: string; validFrom?: string; validUntil?: string | null }) =>
+    request<{ id: string; roleCode: string }>(`/admin/iam/users/${userId}/roles`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  revokeRole: (userId: string, userRoleId: string) =>
+    request<void>(`/admin/iam/users/${userId}/roles/${userRoleId}`, { method: 'DELETE' }),
+  grantResponsibility: (
+    userId: string,
+    payload: { departmentId: string; validFrom?: string; validUntil?: string | null; appointmentReference: string },
+  ) =>
+    request<{ id: string; statut: string }>(`/admin/iam/users/${userId}/responsibilities`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  closeResponsibility: (userId: string, respId: string) =>
+    request<{ id: string; statut: string }>(`/admin/iam/users/${userId}/responsibilities/${respId}/close`, {
+      method: 'PUT',
+    }),
+  initiatePasswordReset: (userId: string) =>
+    request<{
+      userId: string
+      login: string
+      resetToken: string
+      expiresAt: string
+      deliveryChannel: string
+      externalNotificationSent: boolean
+      notice: string
+    }>(`/admin/iam/users/${userId}/password-reset`, { method: 'POST' }),
+  auditLogs: (params: { q?: string; action?: string; objetType?: string; page?: number; size?: number }) => {
+    const search = new URLSearchParams()
+    if (params.q) search.set('q', params.q)
+    if (params.action) search.set('action', params.action)
+    if (params.objetType) search.set('objetType', params.objetType)
+    search.set('page', String(params.page ?? 0))
+    search.set('size', String(params.size ?? 20))
+    return request<{ items: AuditLogItem[]; total: number; page: number; size: number }>(`/admin/iam/audit-logs?${search}`)
+  },
+}
+

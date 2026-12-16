@@ -1139,6 +1139,106 @@ class EniabtSiApiApplicationTests {
 				.andExpect(jsonPath("$.status").value("BROUILLON"));
 	}
 
+	@Test
+	void iamAdminLifecycleAndSecurityControlsWork() throws Exception {
+		String suffix = UUID.randomUUID().toString().substring(0, 8);
+		String login = "iam-" + suffix;
+
+		// 1. /api/auth/me retourne les rôles et permissions issus de V19
+		mockMvc.perform(get("/api/auth/me").with(httpBasic("admin", "change-me")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.login").value("admin"))
+				.andExpect(jsonPath("$.roles[0]").value("ADMIN"))
+				.andExpect(jsonPath("$.permissions").isNotEmpty());
+
+		// 2. Création utilisateur, consultation, modification statut, attribution/retrait rôle
+		var createResult = mockMvc.perform(post("/api/admin/iam/users")
+				.with(httpBasic("admin", "change-me"))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"login":"%s","email":"%s@example.test","initialPassword":"IamSecure!1234","roleCode":"ENSEIGNANT"}
+					""".formatted(login, login)))
+				.andExpect(status().isCreated())
+				.andReturn();
+		String createdId = new com.fasterxml.jackson.databind.ObjectMapper()
+				.readTree(createResult.getResponse().getContentAsString()).get("id").asText();
+
+		mockMvc.perform(get("/api/admin/iam/users?q=" + login).with(httpBasic("admin", "change-me")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items[0].login").value(login))
+				.andExpect(jsonPath("$.items[0].mot_de_passe_hash").doesNotExist());
+
+		mockMvc.perform(get("/api/admin/iam/users/" + createdId).with(httpBasic("admin", "change-me")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.permissions").isNotEmpty());
+
+		// Utilisateur ordinaire refusé sur /api/admin/iam/** (403)
+		mockMvc.perform(get("/api/admin/iam/users").with(httpBasic(login, "IamSecure!1234")))
+				.andExpect(status().isForbidden());
+
+		// Suspension -> authentification refusée (401), puis réactivation -> 200
+		mockMvc.perform(put("/api/admin/iam/users/" + createdId)
+				.with(httpBasic("admin", "change-me"))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"statut\":\"SUSPENDU\"}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.statut").value("SUSPENDU"));
+		mockMvc.perform(get("/api/auth/me").with(httpBasic(login, "IamSecure!1234")))
+				.andExpect(status().isUnauthorized());
+		mockMvc.perform(put("/api/admin/iam/users/" + createdId)
+				.with(httpBasic("admin", "change-me"))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"statut\":\"ACTIF\"}"))
+				.andExpect(status().isOk());
+
+		// Attribution rôle puis retrait
+		var roleRes = mockMvc.perform(post("/api/admin/iam/users/" + createdId + "/roles")
+				.with(httpBasic("admin", "change-me"))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"roleCode\":\"RESPONSABLE_DEPARTEMENT\"}"))
+				.andExpect(status().isCreated())
+				.andReturn();
+		String userRoleId = new com.fasterxml.jackson.databind.ObjectMapper()
+				.readTree(roleRes.getResponse().getContentAsString()).get("id").asText();
+		mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+				.delete("/api/admin/iam/users/" + createdId + "/roles/" + userRoleId)
+				.with(httpBasic("admin", "change-me")))
+				.andExpect(status().isNoContent());
+
+		// 3. Réinitialisation par jeton à usage unique + rejet du rejeu (409)
+		var resetRes = mockMvc.perform(post("/api/admin/iam/users/" + createdId + "/password-reset")
+				.with(httpBasic("admin", "change-me")))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.externalNotificationSent").value(false))
+				.andReturn();
+		String resetToken = new com.fasterxml.jackson.databind.ObjectMapper()
+				.readTree(resetRes.getResponse().getContentAsString()).get("resetToken").asText();
+
+		mockMvc.perform(post("/api/auth/password-reset/confirm")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"token":"%s","newPassword":"NewStrong!Pass99"}
+					""".formatted(resetToken)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("PASSWORD_UPDATED"));
+
+		// Rejeu du même jeton -> 409 Conflict
+		mockMvc.perform(post("/api/auth/password-reset/confirm")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"token":"%s","newPassword":"Another!Pass99"}
+					""".formatted(resetToken)))
+				.andExpect(status().isConflict());
+
+		// Connexion avec le nouveau mot de passe -> 200 et journal_audit consultable
+		mockMvc.perform(get("/api/auth/me").with(httpBasic(login, "NewStrong!Pass99")))
+				.andExpect(status().isOk());
+		mockMvc.perform(get("/api/admin/iam/audit-logs?action=PASSWORD_RESET_COMPLETED")
+				.with(httpBasic("admin", "change-me")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items").isNotEmpty());
+	}
+
 	private void insertValidatedGrade(
 			UUID evaluationId, UUID assignmentId, UUID typeId, UUID enrollmentCourseId,
 			String label, String session, String value) {

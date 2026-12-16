@@ -1,13 +1,26 @@
 package ml.eniabt.si.config;
 
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.event.AuthenticationFailureBadCredentialsEvent;
+import org.springframework.security.authentication.event.AuthenticationSuccessEvent;
 import org.springframework.security.config.Customizer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
+import org.springframework.security.web.authentication.WebAuthenticationDetails;
 import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.core.userdetails.User;
@@ -16,6 +29,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.filter.OncePerRequestFilter;
 
 @Configuration
 @EnableWebSecurity
@@ -23,13 +37,74 @@ public class SecurityConfiguration {
   @Bean
   SecurityFilterChain securityFilterChain(
       HttpSecurity http,
+      AuthThrottleService authThrottleService,
       @Value("${app.security.require-https:false}") boolean requireHttps) throws Exception {
     http.csrf(csrf -> csrf.disable()).cors(cors -> {})
         .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .httpBasic(basic -> {})
-        .authorizeHttpRequests(requests -> requests.requestMatchers("/api/workflows/**").denyAll().requestMatchers("/api/admin/**").hasAuthority("ADMIN").requestMatchers("/api/etudiants/me/**").hasAuthority("ETUDIANT").requestMatchers("/api/enseignants/me/**").hasAuthority("ENSEIGNANT").requestMatchers("/api/departements/**").hasAnyAuthority("ADMIN", "RESPONSABLE_DEPARTEMENT").requestMatchers("/api/etudiants").hasAuthority("ADMIN").requestMatchers("/api/referentiel/departements").permitAll().requestMatchers("/api/**", "/actuator/health", "/swagger-ui/**", "/swagger-ui.html", "/api-docs/**").permitAll().anyRequest().denyAll());
+        .addFilterBefore(new OncePerRequestFilter() {
+          @Override
+          protected void doFilterInternal(
+              HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+              throws ServletException, IOException {
+            String header = request.getHeader("Authorization");
+            if (header != null && header.startsWith("Basic ")) {
+              try {
+                String decoded = new String(
+                    Base64.getDecoder().decode(header.substring(6).trim()),
+                    StandardCharsets.UTF_8);
+                int idx = decoded.indexOf(':');
+                String login = idx > 0 ? decoded.substring(0, idx) : decoded;
+                if (authThrottleService.isBlocked(login, request.getRemoteAddr())) {
+                  response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
+                  response.setContentType("application/json;charset=UTF-8");
+                  response.getWriter().write("{\"message\":\"Trop de tentatives échouées. Réessayez dans quelques minutes.\"}");
+                  return;
+                }
+              } catch (IllegalArgumentException ignored) {
+                // Malformed header will be rejected by BasicAuthenticationFilter.
+              }
+            }
+            filterChain.doFilter(request, response);
+          }
+        }, BasicAuthenticationFilter.class)
+        .authorizeHttpRequests(requests -> requests
+            .requestMatchers("/api/workflows/**").denyAll()
+            .requestMatchers("/api/auth/me").authenticated()
+            .requestMatchers("/api/auth/password-reset/confirm").permitAll()
+            .requestMatchers("/api/admin/**").hasAuthority("ADMIN")
+            .requestMatchers("/api/etudiants/me/**").hasAuthority("ETUDIANT")
+            .requestMatchers("/api/enseignants/me/**").hasAuthority("ENSEIGNANT")
+            .requestMatchers("/api/departements/**").hasAnyAuthority("ADMIN", "RESPONSABLE_DEPARTEMENT")
+            .requestMatchers("/api/etudiants").hasAuthority("ADMIN")
+            .requestMatchers("/api/referentiel/departements").permitAll()
+            .requestMatchers("/api/**", "/actuator/health", "/swagger-ui/**", "/swagger-ui.html", "/api-docs/**").permitAll()
+            .anyRequest().denyAll());
     if (requireHttps) http.redirectToHttps(Customizer.withDefaults());
     return http.build();
+  }
+
+  @Bean
+  ApplicationListener<AuthenticationSuccessEvent> authSuccessListener(
+      JdbcTemplate jdbc, AuthThrottleService authThrottleService) {
+    return event -> {
+      String login = event.getAuthentication().getName();
+      String ip = event.getAuthentication().getDetails() instanceof WebAuthenticationDetails details
+          ? details.getRemoteAddress() : "";
+      authThrottleService.recordSuccess(login, ip);
+      jdbc.update("update utilisateur set derniere_connexion = now() where login = ?", login);
+    };
+  }
+
+  @Bean
+  ApplicationListener<AuthenticationFailureBadCredentialsEvent> authFailureListener(
+      AuthThrottleService authThrottleService) {
+    return event -> {
+      String login = event.getAuthentication().getName();
+      String ip = event.getAuthentication().getDetails() instanceof WebAuthenticationDetails details
+          ? details.getRemoteAddress() : "";
+      authThrottleService.recordFailure(login, ip);
+    };
   }
 
   @Bean

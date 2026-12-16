@@ -2,9 +2,11 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
+import IamAdminPanel from '../components/IamAdminPanel.vue'
 import eniLogo from '../assets/eni-abt-logo.png'
 import {
   administrationApi,
+  authApi,
   clearApiCredentials,
   setApiCredentials,
   type Column,
@@ -57,7 +59,22 @@ const teacherAccountMessage = ref('')
 const announcements = ref<ManagedAnnouncement[]>([])
 const announcementMessage = ref('')
 const announcementForm = ref({ title: '', content: '', startsAt: '', endsAt: '' })
-const adminSection = ref<'all' | 'accounts' | 'announcements' | 'referentiel'>('all')
+const adminSection = ref<'all' | 'accounts' | 'audit' | 'announcements' | 'referentiel'>('all')
+const showTokenReset = ref(false)
+const tokenResetForm = ref({ token: '', newPassword: '' })
+const tokenResetFeedback = ref('')
+
+async function confirmTokenReset() {
+  error.value = ''
+  tokenResetFeedback.value = ''
+  try {
+    const res = await authApi.confirmPasswordReset(tokenResetForm.value.token, tokenResetForm.value.newPassword)
+    tokenResetFeedback.value = `Mot de passe mis à jour pour ${res.login}. Vous pouvez maintenant vous connecter.`
+    tokenResetForm.value = { token: '', newPassword: '' }
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Validation du jeton impossible.'
+  }
+}
 const selectedResourceIsReadOnly = computed(() => ['utilisateur', 'utilisateur_role', 'journal_audit'].includes(selected.value))
 
 const editableColumns = computed(() => columns.value.filter((column) => column.name !== 'id' && !column.default_value))
@@ -312,6 +329,23 @@ onMounted(() => undefined)
               <input id="admin-password" v-model="password" class="form-control" type="password" autocomplete="current-password" placeholder="Votre mot de passe" required />
             </div>
             <button class="btn btn-primary w-100" type="submit">Ouvrir l’administration</button>
+            <div class="text-center mt-2">
+              <button class="btn btn-link btn-sm p-0" type="button" @click="showTokenReset = !showTokenReset">
+                {{ showTokenReset ? 'Masquer la réinitialisation par jeton' : 'J’ai un jeton de réinitialisation' }}
+              </button>
+            </div>
+            <div v-if="showTokenReset" class="mt-3 pt-3 border-top">
+              <p v-if="tokenResetFeedback" class="alert alert-success py-2 small" role="status">{{ tokenResetFeedback }}</p>
+              <div class="mb-2">
+                <label class="form-label small" for="reset-token-input">Jeton temporaire</label>
+                <input id="reset-token-input" v-model="tokenResetForm.token" class="form-control form-control-sm" placeholder="Coller le jeton reçu" />
+              </div>
+              <div class="mb-2">
+                <label class="form-label small" for="reset-new-pw-input">Nouveau mot de passe (12+ car.)</label>
+                <input id="reset-new-pw-input" v-model="tokenResetForm.newPassword" class="form-control form-control-sm" type="password" minlength="12" />
+              </div>
+              <button class="btn btn-outline-primary btn-sm w-100" type="button" @click="confirmTokenReset">Définir le nouveau mot de passe</button>
+            </div>
             <p class="small text-center mt-3 mb-0">
               <RouterLink to="/">← Retour à l’espace départemental</RouterLink>
             </p>
@@ -347,6 +381,7 @@ onMounted(() => undefined)
     <div v-if="authenticated" class="eni-section-tabs" role="tablist" aria-label="Filtrer les sections d’administration">
       <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'all' }" @click="adminSection = 'all'">Vue complète</button>
       <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'accounts' }" @click="adminSection = 'accounts'">Comptes &amp; Rôles</button>
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'audit' }" @click="adminSection = 'audit'">Journal d’audit</button>
       <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'announcements' }" @click="adminSection = 'announcements'">Annonces</button>
       <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'referentiel' }" @click="adminSection = 'referentiel'">Référentiel ({{ resources.length }})</button>
     </div>
@@ -354,6 +389,12 @@ onMounted(() => undefined)
     <p v-if="authenticated && error" class="alert alert-danger py-2">{{ error }}</p>
 
     <div v-if="authenticated" class="row g-3">
+      <div v-if="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
+        <IamAdminPanel :departments="departmentHeadOptions.departments" mode="accounts" @changed="connect" />
+      </div>
+      <div v-if="adminSection === 'audit'" class="col-12">
+        <IamAdminPanel :departments="departmentHeadOptions.departments" mode="audit" />
+      </div>
       <div v-show="adminSection === 'all' || adminSection === 'announcements'" class="col-12">
         <form class="sky-panel" @submit.prevent="createAnnouncement">
           <h2 class="h5">Annonces institutionnelles</h2>
