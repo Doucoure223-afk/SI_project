@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import StatusBadge from './ui/StatusBadge.vue'
 import {
   iamAdminApi,
@@ -12,6 +12,7 @@ import {
 const props = defineProps<{
   departments: { id: string; code: string; label: string }[]
   mode: 'accounts' | 'audit'
+  refreshKey?: number
 }>()
 
 const emit = defineEmits<{
@@ -219,6 +220,13 @@ async function loadAuditLogs() {
 onMounted(async () => {
   await Promise.all([loadUsers(), loadRolesCatalog(), loadAuditLogs()])
 })
+
+watch(
+  () => props.refreshKey,
+  async () => {
+    await Promise.all([loadUsers(), loadAuditLogs()])
+  },
+)
 </script>
 
 <template>

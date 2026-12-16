@@ -60,6 +60,7 @@ const announcements = ref<ManagedAnnouncement[]>([])
 const announcementMessage = ref('')
 const announcementForm = ref({ title: '', content: '', startsAt: '', endsAt: '' })
 const adminSection = ref<'all' | 'accounts' | 'audit' | 'announcements' | 'referentiel'>('all')
+const iamRefreshKey = ref(0)
 const showTokenReset = ref(false)
 const tokenResetForm = ref({ token: '', newPassword: '' })
 const tokenResetFeedback = ref('')
@@ -141,7 +142,7 @@ async function createStudentAccount() {
     const result = await administrationApi.createStudentAccount(studentAccount.value)
     accountMessage.value = `Compte ${result.login} créé pour ${result.student.prenoms} ${result.student.nom}. Transmettez le mot de passe initial par un canal distinct.`
     studentAccount.value = { studentId: '', login: '', email: '', initialPassword: '' }
-    studentCandidates.value = await administrationApi.studentAccountOptions()
+    await refreshProvisioningLists()
   } catch (reason) {
     accountMessage.value = reason instanceof Error ? reason.message : 'Création du compte impossible.'
   }
@@ -179,7 +180,7 @@ async function createDepartmentHeadAccount() {
       validUntil: '',
       appointmentReference: '',
     }
-    departmentHeadOptions.value = await administrationApi.departmentHeadAccountOptions()
+    await refreshProvisioningLists()
   } catch (reason) {
     departmentHeadMessage.value = reason instanceof Error ? reason.message : 'Création du compte impossible.'
   }
@@ -191,10 +192,21 @@ async function createTeacherAccount() {
     const result = await administrationApi.createTeacherAccount(teacherAccount.value)
     teacherAccountMessage.value = `Compte ${result.login} créé pour ${result.teacher.prenoms} ${result.teacher.nom}. Transmettez les identifiants par un canal distinct.`
     teacherAccount.value = { teacherId: '', login: '', email: '', initialPassword: '' }
-    teacherAccountOptions.value = await administrationApi.teacherAccountOptions()
+    await refreshProvisioningLists()
   } catch (reason) {
     teacherAccountMessage.value = reason instanceof Error ? reason.message : 'Création du compte impossible.'
   }
+}
+
+async function refreshProvisioningLists() {
+  ;[studentCandidates.value, linkedStudentAccounts.value, departmentHeadOptions.value, teacherAccountOptions.value] =
+    await Promise.all([
+      administrationApi.studentAccountOptions(),
+      administrationApi.linkedStudentAccounts(),
+      administrationApi.departmentHeadAccountOptions(),
+      administrationApi.teacherAccountOptions(),
+    ])
+  iamRefreshKey.value++
 }
 
 async function loadAnnouncements() {
@@ -258,6 +270,7 @@ async function connect() {
       administrationApi.announcements(),
     ])
     authenticated.value = true
+    iamRefreshKey.value++
     await load()
   } catch {
     error.value = 'Connexion refusée.'
@@ -390,10 +403,10 @@ onMounted(() => undefined)
 
     <div v-if="authenticated" class="row g-3">
       <div v-if="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
-        <IamAdminPanel :departments="departmentHeadOptions.departments" mode="accounts" @changed="connect" />
+        <IamAdminPanel :departments="departmentHeadOptions.departments" :refresh-key="iamRefreshKey" mode="accounts" @changed="connect" />
       </div>
       <div v-if="adminSection === 'audit'" class="col-12">
-        <IamAdminPanel :departments="departmentHeadOptions.departments" mode="audit" />
+        <IamAdminPanel :departments="departmentHeadOptions.departments" :refresh-key="iamRefreshKey" mode="audit" />
       </div>
       <div v-show="adminSection === 'all' || adminSection === 'announcements'" class="col-12">
         <form class="sky-panel" @submit.prevent="createAnnouncement">

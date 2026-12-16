@@ -8,6 +8,7 @@ import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
 import DepartmentWorkflowHub from '../components/DepartmentWorkflowHub.vue'
 import DepartmentEnrollmentHub from '../components/DepartmentEnrollmentHub.vue'
 import {
+  authApi,
   clearApiCredentials,
   departmentApi,
   setApiCredentials,
@@ -135,7 +136,17 @@ async function connect() {
     lastUpdated.value = new Date()
     authenticated.value = true
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'Accès refusé ou service indisponible.'
+    let message = reason instanceof Error ? reason.message : 'Accès refusé ou service indisponible.'
+    if (message.includes('droits nécessaires') && typeof authApi?.me === 'function') {
+      const me = await authApi.me().catch(() => null)
+      if (me?.departments?.length) {
+        const allowed = me.departments.map((d) => `${d.libelle} (${d.code})`).join(', ')
+        message = `Ce compte ne dispose pas des droits nécessaires pour ce département. Départements autorisés : ${allowed}.`
+      } else if (me) {
+        message = 'Ce compte est authentifié mais ne possède aucun mandat départemental actif.'
+      }
+    }
+    error.value = message
     overview.value = null
     programmes.value = []
     authenticated.value = false
