@@ -1239,6 +1239,41 @@ class EniabtSiApiApplicationTests {
 				.andExpect(jsonPath("$.items").isNotEmpty());
 	}
 
+	@Test
+	void enrollmentStudentValidationRejectsInvalidBirthDateEmailAndPhone() throws Exception {
+		UUID deptId = UUID.fromString("00000000-0000-0000-0000-000000000010");
+		UUID promoId = UUID.fromString("00000000-0000-0000-0000-000000000041");
+		UUID progId = UUID.fromString("00000000-0000-0000-0000-000000000050");
+		String today = java.time.LocalDate.now().toString();
+
+		// Date de naissance aujourd'hui -> 400
+		mockMvc.perform(post("/api/departements/" + deptId + "/scolarite/inscriptions")
+				.with(httpBasic("admin", "change-me"))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"nom":"Diabaté","prenoms":"Chaka","dateNaissance":"%s","promotionId":"%s","programId":"%s","enrolledAt":"2026-10-15"}
+					""".formatted(today, promoId, progId)))
+				.andExpect(status().isBadRequest());
+
+		// Courriel invalide -> 400
+		mockMvc.perform(post("/api/departements/" + deptId + "/scolarite/inscriptions")
+				.with(httpBasic("admin", "change-me"))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"nom":"Diabaté","prenoms":"Chaka","dateNaissance":"2003-05-10","email":"invalide@x","promotionId":"%s","programId":"%s","enrolledAt":"2026-10-15"}
+					""".formatted(promoId, progId)))
+				.andExpect(status().isBadRequest());
+
+		// Téléphone > 15 chiffres -> 400
+		mockMvc.perform(post("/api/departements/" + deptId + "/scolarite/inscriptions")
+				.with(httpBasic("admin", "change-me"))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"nom":"Diabaté","prenoms":"Chaka","dateNaissance":"2003-05-10","telephone":"+2237777777777777","promotionId":"%s","programId":"%s","enrolledAt":"2026-10-15"}
+					""".formatted(promoId, progId)))
+				.andExpect(status().isBadRequest());
+	}
+
 	private void insertValidatedGrade(
 			UUID evaluationId, UUID assignmentId, UUID typeId, UUID enrollmentCourseId,
 			String label, String session, String value) {

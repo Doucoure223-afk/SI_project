@@ -7,6 +7,7 @@ import StatusBadge from '../components/ui/StatusBadge.vue'
 import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
 import DepartmentWorkflowHub from '../components/DepartmentWorkflowHub.vue'
 import DepartmentEnrollmentHub from '../components/DepartmentEnrollmentHub.vue'
+import { formatDateFr } from '../utils/formatters'
 import {
   authApi,
   clearApiCredentials,
@@ -38,6 +39,7 @@ const authenticated = ref(false)
 const activeWorkflowModule = ref<DepartmentWorkflowModule | null>(null)
 const activeSidebarItem = ref<'dashboard' | 'assignments' | 'enrollment' | DepartmentWorkflowModule>('dashboard')
 const error = ref('')
+const assignmentError = ref('')
 const lastUpdated = ref<Date | null>(null)
 const pilotageHeadcounts = ref<Awaited<ReturnType<typeof departmentApi.pilotageHeadcounts>> | null>(null)
 const pilotageStudents = ref<Awaited<ReturnType<typeof departmentApi.pilotageStudents>> | null>(null)
@@ -248,16 +250,28 @@ async function saveProgramme() {
   }
 }
 
+function openAssignmentDialog() {
+  assignmentError.value = ''
+  assignmentForm.value = {
+    teacherId: references.value?.teachers[0]?.id ?? '',
+    courseUnitId: references.value?.courseUnits[0]?.id ?? '',
+    duty: 'LECTURER',
+    validFrom: new Date().toISOString().slice(0, 10),
+    validUntil: null,
+  }
+  assignmentDialogOpen.value = true
+}
+
 async function saveAssignment() {
   if (!selectedDepartment.value) return
   saving.value = true
-  error.value = ''
+  assignmentError.value = ''
   try {
     await departmentApi.createAssignment(selectedDepartment.value, assignmentForm.value)
     assignmentDialogOpen.value = false
     await refreshWorkspace()
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'Création de l’affectation impossible.'
+    assignmentError.value = reason instanceof Error ? reason.message : 'Création de l’affectation impossible.'
   } finally {
     saving.value = false
   }
@@ -374,7 +388,7 @@ onMounted(loadDepartments)
             </h1>
             <div class="card-body">
               <p class="text-muted small">Connectez-vous pour accéder à l’espace départemental.</p>
-              <p v-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
+              <p v-if="assignmentError" class="alert alert-danger py-2 small" role="alert">{{ assignmentError }}</p>
               <p v-else-if="loadingDepartments" class="alert alert-light py-2 small" role="status">
                 Chargement des départements…
               </p>
@@ -727,7 +741,7 @@ onMounted(loadDepartments)
             class="btn btn-primary btn-sm"
             type="button"
             :disabled="!references?.teachers.length || !references?.courseUnits.length"
-            @click="assignmentDialogOpen = true"
+            @click="openAssignmentDialog"
           >
             <i class="fas fa-plus" /> Affecter à un cours
           </button>
@@ -755,8 +769,8 @@ onMounted(loadDepartments)
                   <div class="small text-muted">{{ assignment.course_label }}</div>
                 </td>
                 <td>{{ assignment.duty }}</td>
-                <td>{{ assignment.valid_from }}</td>
-                <td>{{ assignment.valid_until || 'Sans échéance' }}</td>
+                <td>{{ formatDateFr(assignment.valid_from) }}</td>
+                <td>{{ assignment.valid_until ? formatDateFr(assignment.valid_until) : 'Sans échéance' }}</td>
                 <td>
                   <span class="status-badge" :class="{ 'status-active': assignment.status === 'ACTIVE' }">
                     {{ assignment.status }}
@@ -790,7 +804,7 @@ onMounted(loadDepartments)
             <i class="fas fa-times" />
           </button>
         </div>
-        <p v-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
+        <p v-if="assignmentError" class="alert alert-danger py-2 small" role="alert">{{ assignmentError }}</p>
         <form class="dialog-form" @submit.prevent="saveProgramme">
           <label>Code du programme
             <input v-model="programmeForm.code" class="form-control" maxlength="40" required placeholder="Ex. LIC-INF-L2" />
@@ -849,7 +863,7 @@ onMounted(loadDepartments)
             <i class="fas fa-times" />
           </button>
         </div>
-        <p v-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
+        <p v-if="assignmentError" class="alert alert-danger py-2 small" role="alert">{{ assignmentError }}</p>
         <form class="dialog-form" @submit.prevent="saveAssignment">
           <label>Enseignant
             <select v-model="assignmentForm.teacherId" class="form-select" required>

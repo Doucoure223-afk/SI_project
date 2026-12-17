@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { formatDateFr } from '../utils/formatters'
 import {
   departmentApi,
   type DepartmentEnrollment,
@@ -17,7 +18,45 @@ const saving = ref(false)
 const error = ref('')
 const notice = ref('')
 const useExistingStudent = ref(false)
-const transferTarget = ref<DepartmentEnrollment | null>(null)
+const detailTarget = ref<DepartmentEnrollment | null>(null)
+const fieldErrors = reactive<Record<string, string>>({})
+
+const maxBirthDate = computed(() => {
+  const yesterday = new Date()
+  yesterday.setDate(yesterday.getDate() - 1)
+  return yesterday.toISOString().slice(0, 10)
+})
+
+function validateStudentFields(): boolean {
+  Object.keys(fieldErrors).forEach((k) => delete fieldErrors[k])
+  if (useExistingStudent.value) return true
+
+  const nom = enrollmentForm.nom.trim()
+  const prenoms = enrollmentForm.prenoms.trim()
+  if (nom.length < 2) fieldErrors.nom = 'Le nom doit comporter au moins 2 caractères.'
+  if (prenoms.length < 2) fieldErrors.prenoms = 'Le prénom doit comporter au moins 2 caractères.'
+
+  if (enrollmentForm.dateNaissance) {
+    const today = new Date().toISOString().slice(0, 10)
+    if (enrollmentForm.dateNaissance >= today || enrollmentForm.dateNaissance < '1900-01-01') {
+      fieldErrors.dateNaissance = 'La date de naissance doit être antérieure à aujourd’hui (et après 1900).'
+    }
+  }
+  if (enrollmentForm.email.trim()) {
+    const email = enrollmentForm.email.trim()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      fieldErrors.email = 'Format d’adresse électronique invalide (ex. nom@domaine.ml).'
+    }
+  }
+  if (enrollmentForm.telephone.trim()) {
+    const tel = enrollmentForm.telephone.trim()
+    const digits = tel.replace(/\D/g, '')
+    if (!/^\+?[0-9][0-9\s().-]{6,22}[0-9]$/.test(tel) || digits.length < 8 || digits.length > 15) {
+      fieldErrors.telephone = 'Format international attendu : 8 à 15 chiffres (ex. +223 70 00 00 00).'
+    }
+  }
+  return Object.keys(fieldErrors).length === 0
+}
 
 const enrollmentForm = reactive({
   studentId: '',
@@ -32,14 +71,6 @@ const enrollmentForm = reactive({
   enrolledAt: new Date().toISOString().slice(0, 10),
 })
 const groupForm = reactive({ classId: '', code: '', label: '' })
-const transferForm = reactive({
-  promotionId: '',
-  programId: '',
-  groupId: '',
-  effectiveOn: '',
-  reason: '',
-})
-
 const enrollmentPrograms = computed(() =>
   references.value.programs.filter((program) => {
     const promotion = references.value.promotions.find((item) => item.id === enrollmentForm.promotionId)
@@ -49,18 +80,6 @@ const enrollmentPrograms = computed(() =>
 const enrollmentGroups = computed(() =>
   references.value.groups.filter((group) => {
     const program = enrollmentPrograms.value.find((item) => item.id === enrollmentForm.programId)
-    return !program || group.class_id === program.class_id
-  }),
-)
-const transferPrograms = computed(() =>
-  references.value.programs.filter((program) => {
-    const promotion = references.value.promotions.find((item) => item.id === transferForm.promotionId)
-    return !promotion || promotion.class_id === program.class_id
-  }),
-)
-const transferGroups = computed(() =>
-  references.value.groups.filter((group) => {
-    const program = transferPrograms.value.find((item) => item.id === transferForm.programId)
     return !program || group.class_id === program.class_id
   }),
 )
@@ -88,8 +107,6 @@ async function load() {
     students.value = nextStudents
     if (!enrollmentForm.promotionId) enrollmentForm.promotionId = nextReferences.promotions[0]?.id ?? ''
     if (!enrollmentForm.programId) enrollmentForm.programId = enrollmentPrograms.value[0]?.id ?? ''
-    if (!transferForm.promotionId) transferForm.promotionId = nextReferences.promotions[0]?.id ?? ''
-    if (!transferForm.programId) transferForm.programId = transferPrograms.value[0]?.id ?? ''
     if (!groupForm.classId) groupForm.classId = groupClasses.value[0]?.id ?? ''
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : 'Chargement de la scolarité impossible.'
@@ -105,6 +122,10 @@ function resetNotice() {
 
 async function createEnrollment() {
   resetNotice()
+  if (!validateStudentFields()) {
+    error.value = 'Veuillez corriger les champs signalés dans le formulaire.'
+    return
+  }
   saving.value = true
   try {
     const result = await departmentApi.createEnrollment(props.departmentId, {
@@ -154,55 +175,6 @@ async function validateEnrollment(enrollment: DepartmentEnrollment) {
   }
 }
 
-function openTransfer(enrollment: DepartmentEnrollment) {
-  transferTarget.value = enrollment
-  transferForm.promotionId = references.value.promotions.find(
-    (promotion) => promotion.academic_year_id === enrollmentProgramYear(enrollment),
-  )?.id ?? ''
-  if (!transferForm.promotionId) {
-    transferForm.promotionId = references.value.promotions.find(
-      (promotion) => promotion.id !== enrollment.promotion_id,
-    )?.id ?? ''
-  }
-  transferForm.programId = transferPrograms.value.find(
-    (program) => program.class_id === references.value.promotions.find(
-      (promotion) => promotion.id === transferForm.promotionId,
-    )?.class_id,
-  )?.id ?? ''
-  transferForm.groupId = ''
-  const tomorrow = new Date()
-  tomorrow.setDate(tomorrow.getDate() + 1)
-  transferForm.effectiveOn = tomorrow.toISOString().slice(0, 10)
-  transferForm.reason = ''
-  resetNotice()
-}
-
-function enrollmentProgramYear(enrollment: DepartmentEnrollment) {
-  return references.value.promotions.find((promotion) => promotion.id === enrollment.promotion_id)?.academic_year_id
-}
-
-async function transfer() {
-  if (!transferTarget.value) return
-  resetNotice()
-  saving.value = true
-  try {
-    await departmentApi.transferEnrollment(props.departmentId, transferTarget.value.enrollment_id, {
-      programId: transferForm.programId,
-      promotionId: transferForm.promotionId,
-      groupId: transferForm.groupId || null,
-      effectiveOn: transferForm.effectiveOn,
-      reason: transferForm.reason,
-    })
-    notice.value = `Transfert de ${transferTarget.value.matricule} enregistré avec son historique.`
-    transferTarget.value = null
-    await load()
-  } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'Transfert impossible.'
-  } finally {
-    saving.value = false
-  }
-}
-
 async function createGroup() {
   resetNotice()
   saving.value = true
@@ -230,13 +202,6 @@ watch(() => enrollmentForm.promotionId, () => {
   enrollmentForm.groupId = ''
 })
 watch(() => enrollmentForm.programId, () => { enrollmentForm.groupId = '' })
-watch(() => transferForm.promotionId, () => {
-  if (!transferPrograms.value.some((program) => program.id === transferForm.programId)) {
-    transferForm.programId = transferPrograms.value[0]?.id ?? ''
-  }
-  transferForm.groupId = ''
-})
-watch(() => transferForm.programId, () => { transferForm.groupId = '' })
 watch(() => groupForm.classId, () => {
   if (!groupClasses.value.some((item) => item.id === groupForm.classId)) {
     groupForm.classId = groupClasses.value[0]?.id ?? ''
@@ -293,23 +258,28 @@ onMounted(load)
           <div v-else class="row g-2 mb-3">
             <div class="col-md-6">
               <label class="form-label" for="enrollment-last-name">Nom</label>
-              <input id="enrollment-last-name" v-model="enrollmentForm.nom" class="form-control" maxlength="100" required />
+              <input id="enrollment-last-name" v-model="enrollmentForm.nom" class="form-control" minlength="2" maxlength="100" required />
+              <div v-if="fieldErrors.nom" class="text-danger small mt-1">{{ fieldErrors.nom }}</div>
             </div>
             <div class="col-md-6">
               <label class="form-label" for="enrollment-first-name">Prénoms</label>
-              <input id="enrollment-first-name" v-model="enrollmentForm.prenoms" class="form-control" maxlength="150" required />
+              <input id="enrollment-first-name" v-model="enrollmentForm.prenoms" class="form-control" minlength="2" maxlength="150" required />
+              <div v-if="fieldErrors.prenoms" class="text-danger small mt-1">{{ fieldErrors.prenoms }}</div>
             </div>
             <div class="col-md-4">
               <label class="form-label" for="enrollment-birth-date">Date de naissance</label>
-              <input id="enrollment-birth-date" v-model="enrollmentForm.dateNaissance" class="form-control" type="date" />
+              <input id="enrollment-birth-date" v-model="enrollmentForm.dateNaissance" class="form-control" type="date" min="1900-01-01" :max="maxBirthDate" />
+              <div v-if="fieldErrors.dateNaissance" class="text-danger small mt-1">{{ fieldErrors.dateNaissance }}</div>
             </div>
             <div class="col-md-4">
               <label class="form-label" for="enrollment-email">Courriel</label>
-              <input id="enrollment-email" v-model="enrollmentForm.email" class="form-control" type="email" maxlength="160" />
+              <input id="enrollment-email" v-model="enrollmentForm.email" class="form-control" type="email" maxlength="160" placeholder="ex. nom@domaine.ml" />
+              <div v-if="fieldErrors.email" class="text-danger small mt-1">{{ fieldErrors.email }}</div>
             </div>
             <div class="col-md-4">
               <label class="form-label" for="enrollment-phone">Téléphone</label>
-              <input id="enrollment-phone" v-model="enrollmentForm.telephone" class="form-control" maxlength="40" />
+              <input id="enrollment-phone" v-model="enrollmentForm.telephone" class="form-control" type="tel" maxlength="25" placeholder="ex. +223 70 00 00 00" />
+              <div v-if="fieldErrors.telephone" class="text-danger small mt-1">{{ fieldErrors.telephone }}</div>
             </div>
           </div>
 
@@ -397,11 +367,11 @@ onMounted(load)
               <td>{{ enrollment.class_code }}<div class="small text-muted">{{ enrollment.group_code ?? 'Sans groupe' }}</div></td>
               <td>{{ enrollment.program_code }} v{{ enrollment.program_version }}</td>
               <td><span class="status-badge" :class="{ 'status-active': enrollment.status === 'VALIDEE' }">{{ enrollment.status }}</span></td>
-              <td>{{ enrollment.placement_from }}<div v-if="enrollment.placement_until" class="small text-muted">Jusqu’au {{ enrollment.placement_until }}</div></td>
+              <td>{{ formatDateFr(enrollment.placement_from) }}<div v-if="enrollment.placement_until" class="small text-muted">Jusqu’au {{ formatDateFr(enrollment.placement_until) }}</div></td>
               <td>
                 <div class="d-flex gap-1">
                   <button v-if="enrollment.status === 'BROUILLON'" class="btn btn-sm btn-outline-primary" type="button" :disabled="saving" @click="validateEnrollment(enrollment)">Valider</button>
-                  <button v-else class="btn btn-sm btn-outline-secondary" type="button" :disabled="saving" @click="openTransfer(enrollment)">Transférer</button>
+                  <button v-else class="btn btn-sm btn-outline-secondary" type="button" @click="detailTarget = enrollment">Détails</button>
                 </div>
               </td>
             </tr>
@@ -413,37 +383,32 @@ onMounted(load)
       </div>
     </section>
 
-    <div v-if="transferTarget" class="dialog-backdrop" @click.self="transferTarget = null">
-      <section class="edit-dialog" role="dialog" aria-modal="true" aria-labelledby="transfer-dialog-title">
-        <h2 id="transfer-dialog-title" class="h5">Transférer {{ transferTarget.matricule }}</h2>
-        <p class="small text-muted">Le placement actuel sera clôturé la veille de la date d’effet; les cours et résultats passés restent conservés.</p>
-        <form @submit.prevent="transfer">
-          <label class="form-label" for="transfer-promotion">Promotion cible (même année)</label>
-          <select id="transfer-promotion" v-model="transferForm.promotionId" class="form-select mb-2" required>
-            <option value="" disabled>Choisir une promotion</option>
-            <option v-for="promotion in references.promotions.filter((item) => item.academic_year_id === enrollmentProgramYear(transferTarget!))" :key="promotion.id" :value="promotion.id">
-              {{ promotion.label }}
-            </option>
-          </select>
-          <label class="form-label" for="transfer-program">Programme actif de la classe cible</label>
-          <select id="transfer-program" v-model="transferForm.programId" class="form-select mb-2" required>
-            <option value="" disabled>Choisir un programme</option>
-            <option v-for="program in transferPrograms" :key="program.id" :value="program.id">{{ program.code }} v{{ program.version }} · {{ program.class_label }}</option>
-          </select>
-          <label class="form-label" for="transfer-group">Groupe (facultatif)</label>
-          <select id="transfer-group" v-model="transferForm.groupId" class="form-select mb-2">
-            <option value="">Aucun groupe</option>
-            <option v-for="group in transferGroups" :key="group.id" :value="group.id">{{ group.code }} · {{ group.label }}</option>
-          </select>
-          <label class="form-label" for="transfer-date">Date d’effet</label>
-          <input id="transfer-date" v-model="transferForm.effectiveOn" class="form-control mb-2" type="date" required />
-          <label class="form-label" for="transfer-reason">Motif obligatoire</label>
-          <textarea id="transfer-reason" v-model="transferForm.reason" class="form-control mb-3" maxlength="1000" required />
-          <div class="d-flex justify-content-end gap-2">
-            <button class="btn btn-light" type="button" @click="transferTarget = null">Annuler</button>
-            <button class="btn btn-primary" type="submit" :disabled="saving || !transferPrograms.length">Enregistrer le transfert</button>
+    <div v-if="detailTarget" class="dialog-backdrop" @click.self="detailTarget = null">
+      <section class="edit-dialog" role="dialog" aria-modal="true" aria-labelledby="enrollment-detail-title">
+        <div class="d-flex justify-content-between align-items-start mb-3">
+          <div>
+            <p class="small text-muted mb-1">DOSSIER D’INSCRIPTION</p>
+            <h2 id="enrollment-detail-title" class="h5 mb-0">{{ detailTarget.nom }} {{ detailTarget.prenoms }}</h2>
           </div>
-        </form>
+          <button class="btn btn-sm btn-light" type="button" aria-label="Fermer" @click="detailTarget = null">
+            <i class="fas fa-times" />
+          </button>
+        </div>
+        <dl class="row small mb-3">
+          <dt class="col-5 text-muted">Matricule</dt><dd class="col-7">{{ detailTarget.matricule }}</dd>
+          <dt class="col-5 text-muted">Année académique</dt><dd class="col-7">{{ detailTarget.academic_year }}</dd>
+          <dt class="col-5 text-muted">Promotion</dt><dd class="col-7">{{ detailTarget.promotion_label }}</dd>
+          <dt class="col-5 text-muted">Classe / Groupe</dt><dd class="col-7">{{ detailTarget.class_code }} · {{ detailTarget.group_code ?? 'Sans groupe' }}</dd>
+          <dt class="col-5 text-muted">Programme</dt><dd class="col-7">{{ detailTarget.program_code }} v{{ detailTarget.program_version }}</dd>
+          <dt class="col-5 text-muted">Statut</dt><dd class="col-7">{{ detailTarget.status }}</dd>
+          <dt class="col-5 text-muted">Placement depuis</dt><dd class="col-7">{{ formatDateFr(detailTarget.placement_from) }}</dd>
+        </dl>
+        <p class="small text-muted mb-3">
+          Les opérations de transfert ou de réorientation administrative sont désactivées dans cette vue tant que le circuit institutionnel associé n’est pas arbitré.
+        </p>
+        <div class="d-flex justify-content-end">
+          <button class="btn btn-primary btn-sm" type="button" @click="detailTarget = null">Fermer</button>
+        </div>
       </section>
     </div>
   </section>

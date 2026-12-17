@@ -411,18 +411,35 @@ public class DepartmentEnrollmentController {
   }
 
   private void validateStudentInput(EnrollmentCommand input) {
-    if (input.nom() == null || input.nom().isBlank()
-        || input.prenoms() == null || input.prenoms().isBlank()) {
-      throw badRequest("Le nom et le prénom de l’étudiant sont obligatoires.");
+    if (input.nom() == null || input.nom().trim().length() < 2
+        || input.prenoms() == null || input.prenoms().trim().length() < 2) {
+      throw badRequest("Le nom et le prénom de l’étudiant sont obligatoires (2 caractères minimum).");
     }
     if (input.nom().trim().length() > 100 || input.prenoms().trim().length() > 150) {
       throw badRequest("Le nom ou le prénom dépasse la longueur autorisée.");
     }
-    if (input.email() != null && input.email().trim().length() > 160) {
-      throw badRequest("L’adresse électronique ne peut dépasser 160 caractères.");
+    if (input.dateNaissance() != null) {
+      if (!input.dateNaissance().isBefore(LocalDate.now())
+          || input.dateNaissance().isBefore(LocalDate.of(1900, 1, 1))) {
+        throw badRequest("La date de naissance doit être antérieure à aujourd’hui (et postérieure à 1900).");
+      }
     }
-    if (input.telephone() != null && input.telephone().trim().length() > 40) {
-      throw badRequest("Le téléphone ne peut dépasser 40 caractères.");
+    if (input.email() != null && !input.email().isBlank()) {
+      String email = input.email().trim();
+      if (email.length() > 160 || !email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$")) {
+        throw badRequest("Format d’adresse électronique invalide (ex. nom@domaine.ml).");
+      }
+    }
+    if (input.telephone() != null && !input.telephone().isBlank()) {
+      String tel = input.telephone().trim();
+      String digits = tel.replaceAll("[^0-9]", "");
+      if (tel.length() > 40
+          || !tel.matches("^\\+?[0-9][0-9\\s().-]{6,22}[0-9]$")
+          || digits.length() < 8
+          || digits.length() > 15) {
+        throw badRequest(
+            "Format de numéro de téléphone invalide (8 à 15 chiffres, format international accepté).");
+      }
     }
   }
 
