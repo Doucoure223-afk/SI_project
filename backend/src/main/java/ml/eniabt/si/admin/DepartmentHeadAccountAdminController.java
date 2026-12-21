@@ -145,4 +145,132 @@ public class DepartmentHeadAccountAdminController {
       LocalDate validFrom,
       LocalDate validUntil,
       String appointmentReference) {}
+
+  @GetMapping("/mandates")
+  public Map<String, Object> mandates() {
+    return Map.of(
+        "mandates", jdbc.queryForList("""
+            select rd.id, rd.departement_id, d.code as department_code, d.libelle as department_label,
+                   rd.utilisateur_id, u.login,
+                   e.id as teacher_id, e.matricule_enseignant as teacher_code, e.nom, e.prenoms,
+                   rd.date_debut, rd.date_fin, rd.reference_nomination, rd.statut
+            from responsabilite_departement rd
+            join departement d on d.id = rd.departement_id
+            join utilisateur u on u.id = rd.utilisateur_id
+            left join enseignant e on e.id = u.enseignant_id
+            order by case when rd.statut = 'ACTIVE' then 0 else 1 end, d.libelle, rd.date_debut desc
+            """),
+        "eligibleTeachers", jdbc.queryForList("""
+            select e.id, e.matricule_enseignant as code, e.nom, e.prenoms, e.email,
+                   u.id as account_id, u.login as account_login, u.statut as account_statut
+            from enseignant e
+            left join utilisateur u on u.enseignant_id = e.id
+            where e.statut = 'ACTIF'
+            order by e.nom, e.prenoms
+            """));
+  }
+
+  @PostMapping("/passation")
+  @Transactional
+  public Map<String, Object> handover(@RequestBody DepartmentHeadAccountInput input, Authentication authentication) {
+    if (input == null || input.teacherId() == null || input.departmentId() == null || input.validFrom() == null) {
+      throw badRequest("L’enseignant, le département et la date de prise d’effet sont obligatoires.");
+    }
+    if (input.validUntil() != null && input.validUntil().isBefore(input.validFrom())) {
+      throw badRequest("La date de fin précède la date de prise d’effet.");
+    }
+    String appointmentReference = input.appointmentReference() == null ? "" : input.appointmentReference().trim();
+    if (appointmentReference.isBlank() || appointmentReference.length() > 100) {
+      throw badRequest("La référence de nomination est obligatoire (100 caractères maximum).");
+    }
+
+    var teacherRows = jdbc.queryForList("""
+        select e.id, e.matricule_enseignant as code, e.nom, e.prenoms,
+               u.id as account_id, u.login as account_login, u.statut as account_statut
+        from enseignant e
+        left join utilisateur u on u.enseignant_id = e.id
+        where e.id = ? and e.statut = 'ACTIF'
+        """, input.teacherId());
+    if (teacherRows.isEmpty()) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Enseignant actif introuvable.");
+    }
+    var teacher = teacherRows.getFirst();
+
+    var deptRows = jdbc.queryForList("""
+        select id, code, libelle as label
+        from departement where id = ? and actif = true
+        for update
+        """, input.departmentId());
+    if (deptRows.isEmpty()) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Département actif introuvable.");
+    }
+    var department = deptRows.getFirst();
+
+    UUID actorId = jdbc.queryForObject("select id from utilisateur where login = ?", UUID.class, authentication.getName());
+    UUID roleId = jdbc.queryForObject("select id from role where code = 'RESPONSABLE_DEPARTEMENT'", UUID.class);
+
+    UUID userId = (UUID) teacher.get("account_id");
+    String login = (String) teacher.get("account_login");
+    if (userId == null) {
+      login = AccountProvisioningPolicy.login(input.login());
+      String email = AccountProvisioningPolicy.email(input.email());
+      AccountProvisioningPolicy.initialPassword(input.initialPassword());
+      if (jdbc.queryForObject("select count(*) from utilisateur where login = ? or email = ?", Integer.class, login, email) > 0) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "L’identifiant ou l’adresse électronique est déjà utilisé.");
+      }
+      userId = UUID.randomUUID();
+      jdbc.update("""
+          insert into utilisateur (id, enseignant_id, login, email, mot_de_passe_hash, statut)
+          values (?, ?, ?, ?, ?, 'ACTIF')
+          """, userId, input.teacherId(), login, email, passwordEncoder.encode(input.initialPassword()));
+      jdbc.update("""
+          insert into utilisateur_role (utilisateur_id, role_id, date_debut)
+          select ?, id, ? from role where code = 'ENSEIGNANT'
+          """, userId, input.validFrom());
+    } else if (!"ACTIF".equals(teacher.get("account_statut"))) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Le compte enseignant existant est désactivé.");
+    }
+
+    Integer hasRole = jdbc.queryForObject("""
+        select count(*) from utilisateur_role
+        where utilisateur_id = ? and role_id = ?
+          and date_debut <= ? and (date_fin is null or date_fin >= ?)
+        """, Integer.class, userId, roleId, input.validFrom(), input.validFrom());
+    if (hasRole == null || hasRole == 0) {
+      jdbc.update("""
+          insert into utilisateur_role (utilisateur_id, role_id, date_debut, date_fin)
+          values (?, ?, ?, ?)
+          """, userId, roleId, input.validFrom(), input.validUntil());
+    }
+
+    LocalDate previousCloseDate = input.validFrom().minusDays(1);
+    int closedCount = jdbc.update("""
+        update responsabilite_departement
+        set statut = 'CLOTUREE',
+            date_fin = case when date_debut <= ? then ? else date_debut end
+        where departement_id = ? and statut = 'ACTIVE'
+        """, previousCloseDate, previousCloseDate, input.departmentId());
+
+    UUID responsibilityId = UUID.randomUUID();
+    jdbc.update("""
+        insert into responsabilite_departement
+          (id, utilisateur_id, departement_id, date_debut, date_fin, reference_nomination, statut)
+        values (?, ?, ?, ?, ?, ?, 'ACTIVE')
+        """, responsibilityId, userId, input.departmentId(), input.validFrom(),
+        input.validUntil(), appointmentReference);
+
+    jdbc.update("""
+        insert into journal_audit (utilisateur_id, action, objet_type, objet_id, motif)
+        values (?, 'DEPARTMENT_HEAD_HANDOVER', 'responsabilite_departement', ?, ?)
+        """, actorId, responsibilityId,
+        "Passation " + department.get("code") + " -> " + login + " (" + appointmentReference + ", clôtures: " + closedCount + ")");
+
+    return Map.of(
+        "responsibilityId", responsibilityId,
+        "userId", userId,
+        "login", login,
+        "department", department,
+        "closedPreviousMandates", closedCount,
+        "status", "ACTIVE");
+  }
 }

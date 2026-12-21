@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import DepartmentView from '../DepartmentView.vue'
+import { clearApiCredentials } from '../../services/api'
 
 const fetchMock = vi.fn<typeof fetch>()
 const departmentId = 'dept-1'
@@ -62,6 +63,7 @@ async function signIn(wrapper: ReturnType<typeof mount>) {
 describe('DepartmentView', () => {
   afterEach(() => {
     fetchMock.mockReset()
+    clearApiCredentials()
     vi.unstubAllGlobals()
   })
 

@@ -1,11 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
+import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
+import PortalMismatchBanner from '../components/ui/PortalMismatchBanner.vue'
+import IamAdminPanel from '../components/IamAdminPanel.vue'
 import eniLogo from '../assets/eni-abt-logo.png'
+import { askConfirmation } from '../utils/feedback'
+import { resolvePortalMismatch, type PortalMismatchInfo } from '../utils/portalAuth'
 import {
   administrationApi,
+  authApi,
   clearApiCredentials,
-  setApiCredentials,
+  restorePortalCredentials,
+  setPortalCredentials,
   type Column,
   type DepartmentHeadAccountOptions,
   type LinkedStudentAccount,
@@ -27,7 +34,9 @@ const rows = ref<Record<string, unknown>[]>([])
 const form = ref<Record<string, string>>({})
 const editingId = ref<string | null>(null)
 const loading = ref(false)
+const connecting = ref(false)
 const error = ref('')
+const portalMismatch = ref<PortalMismatchInfo | null>(null)
 const search = ref('')
 const login = ref('')
 const password = ref('')
@@ -56,6 +65,55 @@ const teacherAccountMessage = ref('')
 const announcements = ref<ManagedAnnouncement[]>([])
 const announcementMessage = ref('')
 const announcementForm = ref({ title: '', content: '', startsAt: '', endsAt: '' })
+const studentRecordSearch = ref('')
+const studentRecords = ref<Awaited<ReturnType<typeof administrationApi.listStudentRecords>>>([])
+const studentRecordDuplicates = ref<Awaited<ReturnType<typeof administrationApi.findStudentDuplicates>>>([])
+const studentRecordForm = ref({
+  matricule: '',
+  nom: '',
+  prenoms: '',
+  dateNaissance: '',
+  email: '',
+  telephone: '',
+})
+const studentRecordMessage = ref('')
+const studentRecordError = ref('')
+const mandatesState = ref<Awaited<ReturnType<typeof administrationApi.departmentHeadMandates>>>({
+  mandates: [],
+  eligibleTeachers: [],
+})
+const handoverForm = ref({
+  departmentId: '',
+  teacherId: '',
+  login: '',
+  email: '',
+  initialPassword: '',
+  validFrom: localDateToday(),
+  validUntil: '',
+  appointmentReference: '',
+})
+const handoverMessage = ref('')
+const handoverError = ref('')
+const selectedHandoverTeacher = computed(() =>
+  mandatesState.value.eligibleTeachers.find((t) => t.id === handoverForm.value.teacherId) ?? null,
+)
+const adminSection = ref<'all' | 'accounts' | 'audit' | 'announcements' | 'referentiel'>('all')
+const iamRefreshKey = ref(0)
+const showTokenReset = ref(false)
+const tokenResetForm = ref({ token: '', newPassword: '' })
+const tokenResetFeedback = ref('')
+
+async function confirmTokenReset() {
+  error.value = ''
+  tokenResetFeedback.value = ''
+  try {
+    const res = await authApi.confirmPasswordReset(tokenResetForm.value.token, tokenResetForm.value.newPassword)
+    tokenResetFeedback.value = `Mot de passe mis à jour pour ${res.login}. Vous pouvez maintenant vous connecter.`
+    tokenResetForm.value = { token: '', newPassword: '' }
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Validation du jeton impossible.'
+  }
+}
 const selectedResourceIsReadOnly = computed(() => ['utilisateur', 'utilisateur_role', 'journal_audit'].includes(selected.value))
 
 const editableColumns = computed(() => columns.value.filter((column) => column.name !== 'id' && !column.default_value))
@@ -107,7 +165,14 @@ function cancelEdit() {
 }
 
 async function remove(id: unknown) {
-  if (!id || !confirm('Supprimer cet enregistrement ?')) return
+  if (!id) return
+  const confirmed = await askConfirmation({
+    title: 'Supprimer l’enregistrement',
+    message: 'Voulez-vous vraiment supprimer cet enregistrement ?',
+    confirmLabel: 'Supprimer',
+    tone: 'danger',
+  })
+  if (!confirmed) return
   try {
     await administrationApi.remove(selected.value, String(id))
     await load()
@@ -122,7 +187,7 @@ async function createStudentAccount() {
     const result = await administrationApi.createStudentAccount(studentAccount.value)
     accountMessage.value = `Compte ${result.login} créé pour ${result.student.prenoms} ${result.student.nom}. Transmettez le mot de passe initial par un canal distinct.`
     studentAccount.value = { studentId: '', login: '', email: '', initialPassword: '' }
-    studentCandidates.value = await administrationApi.studentAccountOptions()
+    await refreshProvisioningLists()
   } catch (reason) {
     accountMessage.value = reason instanceof Error ? reason.message : 'Création du compte impossible.'
   }
@@ -160,7 +225,7 @@ async function createDepartmentHeadAccount() {
       validUntil: '',
       appointmentReference: '',
     }
-    departmentHeadOptions.value = await administrationApi.departmentHeadAccountOptions()
+    await refreshProvisioningLists()
   } catch (reason) {
     departmentHeadMessage.value = reason instanceof Error ? reason.message : 'Création du compte impossible.'
   }
@@ -172,10 +237,21 @@ async function createTeacherAccount() {
     const result = await administrationApi.createTeacherAccount(teacherAccount.value)
     teacherAccountMessage.value = `Compte ${result.login} créé pour ${result.teacher.prenoms} ${result.teacher.nom}. Transmettez les identifiants par un canal distinct.`
     teacherAccount.value = { teacherId: '', login: '', email: '', initialPassword: '' }
-    teacherAccountOptions.value = await administrationApi.teacherAccountOptions()
+    await refreshProvisioningLists()
   } catch (reason) {
     teacherAccountMessage.value = reason instanceof Error ? reason.message : 'Création du compte impossible.'
   }
+}
+
+async function refreshProvisioningLists() {
+  ;[studentCandidates.value, linkedStudentAccounts.value, departmentHeadOptions.value, teacherAccountOptions.value] =
+    await Promise.all([
+      administrationApi.studentAccountOptions(),
+      administrationApi.linkedStudentAccounts(),
+      administrationApi.departmentHeadAccountOptions(),
+      administrationApi.teacherAccountOptions(),
+    ])
+  iamRefreshKey.value++
 }
 
 async function loadAnnouncements() {
@@ -215,7 +291,13 @@ async function publishAnnouncement(announcement: ManagedAnnouncement) {
 }
 
 async function closeAnnouncement(announcement: ManagedAnnouncement) {
-  if (!confirm(`Clôturer l’annonce « ${announcement.titre} » ?`)) return
+  const confirmed = await askConfirmation({
+    title: 'Clôturer l’annonce',
+    message: `Clôturer l’annonce « ${announcement.titre} » ?`,
+    confirmLabel: 'Clôturer',
+    tone: 'danger',
+  })
+  if (!confirmed) return
   try {
     await administrationApi.closeAnnouncement(announcement.id)
     announcementMessage.value = 'Annonce clôturée.'
@@ -227,33 +309,147 @@ async function closeAnnouncement(announcement: ManagedAnnouncement) {
 
 watch(selected, load)
 
-async function connect() {
-  setApiCredentials(login.value, password.value)
+async function loadStudentRecords() {
+  const rows = await administrationApi.listStudentRecords(studentRecordSearch.value).catch(() => [])
+  studentRecords.value = Array.isArray(rows) ? rows : []
+}
+
+async function checkStudentDuplicates() {
+  const res = await administrationApi.findStudentDuplicates({
+    matricule: studentRecordForm.value.matricule.trim() || undefined,
+    nom: studentRecordForm.value.nom.trim() || undefined,
+    prenoms: studentRecordForm.value.prenoms.trim() || undefined,
+    email: studentRecordForm.value.email.trim() || undefined,
+  }).catch(() => [])
+  studentRecordDuplicates.value = Array.isArray(res) ? res : []
+}
+
+async function createStudentRecord() {
+  studentRecordMessage.value = ''
+  studentRecordError.value = ''
   try {
-    ;[resources.value, studentCandidates.value, linkedStudentAccounts.value, departmentHeadOptions.value, teacherAccountOptions.value, announcements.value] = await Promise.all([
-      administrationApi.resources(),
-      administrationApi.studentAccountOptions(),
-      administrationApi.linkedStudentAccounts(),
-      administrationApi.departmentHeadAccountOptions(),
-      administrationApi.teacherAccountOptions(),
-      administrationApi.announcements(),
-    ])
-    authenticated.value = true
-    await load()
-  } catch {
-    error.value = 'Connexion refusée.'
+    const created = await administrationApi.createStudentRecord({
+      matricule: studentRecordForm.value.matricule.trim() || undefined,
+      nom: studentRecordForm.value.nom.trim(),
+      prenoms: studentRecordForm.value.prenoms.trim(),
+      dateNaissance: studentRecordForm.value.dateNaissance || null,
+      email: studentRecordForm.value.email.trim() || null,
+      telephone: studentRecordForm.value.telephone.trim() || null,
+    })
+    studentRecordMessage.value = `Dossier étudiant ${created.matricule} (${created.nom} ${created.prenoms}) créé.`
+    studentRecordForm.value = { matricule: '', nom: '', prenoms: '', dateNaissance: '', email: '', telephone: '' }
+    studentRecordDuplicates.value = []
+    studentCandidates.value = await administrationApi.studentAccountOptions()
+    await loadStudentRecords()
+  } catch (reason) {
+    studentRecordError.value = reason instanceof Error ? reason.message : 'Création du dossier impossible.'
+  }
+}
+
+async function executeHandover() {
+  handoverMessage.value = ''
+  handoverError.value = ''
+  const dept = departmentHeadOptions.value.departments.find((d) => d.id === handoverForm.value.departmentId)
+  const teacher = selectedHandoverTeacher.value
+  const confirmed = await askConfirmation({
+    title: 'Confirmer la passation de mandat',
+    message: `Nommer ${teacher ? `${teacher.prenoms} ${teacher.nom}` : 'cet enseignant'} chef du département ${dept?.label ?? ''} ? Le mandat actif précédent sera clôturé tout en conservant son historique.`,
+    confirmLabel: 'Valider la passation',
+    tone: 'warning',
+  })
+  if (!confirmed) return
+  try {
+    const res = await administrationApi.handoverDepartmentHead({
+      departmentId: handoverForm.value.departmentId,
+      teacherId: handoverForm.value.teacherId,
+      login: selectedHandoverTeacher.value?.account_id ? undefined : handoverForm.value.login.trim(),
+      email: selectedHandoverTeacher.value?.account_id ? undefined : handoverForm.value.email.trim(),
+      initialPassword: selectedHandoverTeacher.value?.account_id ? undefined : handoverForm.value.initialPassword,
+      validFrom: handoverForm.value.validFrom,
+      validUntil: handoverForm.value.validUntil || null,
+      appointmentReference: handoverForm.value.appointmentReference.trim(),
+    })
+    handoverMessage.value = `Passation effectuée pour ${res.login} (${res.closedPreviousMandates} mandat(s) précédent(s) clôturé(s)).`
+    handoverForm.value = {
+      departmentId: '',
+      teacherId: '',
+      login: '',
+      email: '',
+      initialPassword: '',
+      validFrom: localDateToday(),
+      validUntil: '',
+      appointmentReference: '',
+    }
+    await loadAdminWorkspace()
+  } catch (reason) {
+    handoverError.value = reason instanceof Error ? reason.message : 'Passation impossible.'
+  }
+}
+
+async function loadAdminWorkspace() {
+  ;[resources.value, studentCandidates.value, linkedStudentAccounts.value, departmentHeadOptions.value, teacherAccountOptions.value, announcements.value] = await Promise.all([
+    administrationApi.resources(),
+    administrationApi.studentAccountOptions(),
+    administrationApi.linkedStudentAccounts(),
+    administrationApi.departmentHeadAccountOptions(),
+    administrationApi.teacherAccountOptions(),
+    administrationApi.announcements(),
+  ])
+  const [nextRecords, nextMandates] = await Promise.all([
+    typeof administrationApi.listStudentRecords === 'function' ? administrationApi.listStudentRecords(studentRecordSearch.value).catch(() => []) : Promise.resolve([]),
+    typeof administrationApi.departmentHeadMandates === 'function' ? administrationApi.departmentHeadMandates().catch(() => ({ mandates: [], eligibleTeachers: [] })) : Promise.resolve({ mandates: [], eligibleTeachers: [] }),
+  ])
+  studentRecords.value = Array.isArray(nextRecords) ? nextRecords : []
+  mandatesState.value = nextMandates && Array.isArray(nextMandates.mandates) ? nextMandates : { mandates: [], eligibleTeachers: [] }
+  authenticated.value = true
+  iamRefreshKey.value++
+  await load()
+}
+
+async function connect() {
+  if (connecting.value) return
+  connecting.value = true
+  error.value = ''
+  portalMismatch.value = null
+  setPortalCredentials(login.value.trim(), password.value)
+  try {
+    await loadAdminWorkspace()
+  } catch (reason) {
+    const message = reason instanceof Error ? reason.message : 'Connexion refusée.'
+    const mismatch = await resolvePortalMismatch('admin', message)
+    if (mismatch) {
+      portalMismatch.value = mismatch
+    } else {
+      clearApiCredentials()
+      error.value = message
+    }
+  } finally {
+    connecting.value = false
   }
 }
 
 function disconnect() {
   clearApiCredentials()
   authenticated.value = false
+  portalMismatch.value = null
   login.value = ''
   password.value = ''
   error.value = ''
 }
 
-onMounted(() => undefined)
+onMounted(async () => {
+  const restoredLogin = restorePortalCredentials()
+  if (!restoredLogin) return
+  login.value = restoredLogin
+  connecting.value = true
+  try {
+    await loadAdminWorkspace()
+  } catch {
+    clearApiCredentials()
+  } finally {
+    connecting.value = false
+  }
+})
 </script>
 
 <template>
@@ -300,7 +496,8 @@ onMounted(() => undefined)
           <h1 class="form-title"><i class="fas fa-user-shield me-2" aria-hidden="true" />Connexion — Administration</h1>
           <div class="card-body">
             <p class="text-muted small">Accès réservé aux administrateurs techniques pour les comptes et référentiels.</p>
-            <p v-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
+            <PortalMismatchBanner v-if="portalMismatch" :mismatch="portalMismatch" @reset="disconnect" />
+            <p v-else-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
             <div class="mb-3">
               <label class="form-label" for="admin-login">Identifiant</label>
               <input id="admin-login" v-model="login" class="form-control" autocomplete="username" placeholder="Votre identifiant" required />
@@ -309,19 +506,76 @@ onMounted(() => undefined)
               <label class="form-label" for="admin-password">Mot de passe</label>
               <input id="admin-password" v-model="password" class="form-control" type="password" autocomplete="current-password" placeholder="Votre mot de passe" required />
             </div>
-            <button class="btn btn-primary w-100" type="submit">Ouvrir l’administration</button>
+            <button class="btn btn-primary w-100" type="submit" :disabled="connecting">
+              {{ connecting ? 'Vérification…' : 'Ouvrir l’administration' }}
+            </button>
+            <div class="text-center mt-2">
+              <button class="btn btn-link btn-sm p-0" type="button" @click="showTokenReset = !showTokenReset">
+                {{ showTokenReset ? 'Masquer la réinitialisation par jeton' : 'J’ai un jeton de réinitialisation' }}
+              </button>
+            </div>
+            <div v-if="showTokenReset" class="mt-3 pt-3 border-top">
+              <p v-if="tokenResetFeedback" class="alert alert-success py-2 small" role="status">{{ tokenResetFeedback }}</p>
+              <div class="mb-2">
+                <label class="form-label small" for="reset-token-input">Jeton temporaire</label>
+                <input id="reset-token-input" v-model="tokenResetForm.token" class="form-control form-control-sm" placeholder="Coller le jeton reçu" />
+              </div>
+              <div class="mb-2">
+                <label class="form-label small" for="reset-new-pw-input">Nouveau mot de passe (12+ car.)</label>
+                <input id="reset-new-pw-input" v-model="tokenResetForm.newPassword" class="form-control form-control-sm" type="password" minlength="12" />
+              </div>
+              <button class="btn btn-outline-primary btn-sm w-100" type="button" @click="confirmTokenReset">Définir le nouveau mot de passe</button>
+            </div>
             <p class="small text-center mt-3 mb-0">
               <RouterLink to="/">← Retour à l’espace départemental</RouterLink>
             </p>
+            <PortalSwitcher />
           </div>
         </form>
       </div>
     </section>
 
+    <section v-if="authenticated" class="eni-kpi-grid" aria-label="Synthèse de la plateforme">
+      <article class="eni-kpi-card">
+        <div class="eni-kpi-label">Comptes étudiants liés</div>
+        <div class="eni-kpi-value">{{ linkedStudentAccounts.length }}</div>
+        <div class="eni-kpi-meta">{{ studentCandidates.length }} dossier(s) sans compte</div>
+      </article>
+      <article class="eni-kpi-card is-gold">
+        <div class="eni-kpi-label">Comptes enseignants</div>
+        <div class="eni-kpi-value">{{ teacherAccountOptions.linked.length }}</div>
+        <div class="eni-kpi-meta">{{ teacherAccountOptions.teachers.length }} enseignant(s) disponible(s)</div>
+      </article>
+      <article class="eni-kpi-card is-success">
+        <div class="eni-kpi-label">Départements &amp; Annonces</div>
+        <div class="eni-kpi-value">{{ departmentHeadOptions.departments.length }}</div>
+        <div class="eni-kpi-meta">{{ announcements.length }} annonce(s) enregistrée(s)</div>
+      </article>
+      <article class="eni-kpi-card">
+        <div class="eni-kpi-label">Tables du référentiel</div>
+        <div class="eni-kpi-value">{{ resources.length }}</div>
+        <div class="eni-kpi-meta">Dictionnaire actif</div>
+      </article>
+    </section>
+
+    <div v-if="authenticated" class="eni-section-tabs" role="tablist" aria-label="Filtrer les sections d’administration">
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'all' }" @click="adminSection = 'all'">Vue complète</button>
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'accounts' }" @click="adminSection = 'accounts'">Comptes &amp; Rôles</button>
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'audit' }" @click="adminSection = 'audit'">Journal d’audit</button>
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'announcements' }" @click="adminSection = 'announcements'">Annonces</button>
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'referentiel' }" @click="adminSection = 'referentiel'">Référentiel ({{ resources.length }})</button>
+    </div>
+
     <p v-if="authenticated && error" class="alert alert-danger py-2">{{ error }}</p>
 
     <div v-if="authenticated" class="row g-3">
-      <div class="col-12">
+      <div v-if="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
+        <IamAdminPanel :departments="departmentHeadOptions.departments" :refresh-key="iamRefreshKey" mode="accounts" @changed="connect" />
+      </div>
+      <div v-if="adminSection === 'audit'" class="col-12">
+        <IamAdminPanel :departments="departmentHeadOptions.departments" :refresh-key="iamRefreshKey" mode="audit" />
+      </div>
+      <div v-show="adminSection === 'all' || adminSection === 'announcements'" class="col-12">
         <form class="sky-panel" @submit.prevent="createAnnouncement">
           <h2 class="h5">Annonces institutionnelles</h2>
           <p class="small text-muted">Une annonce reste un brouillon jusqu’à sa publication. Une publication immédiate crée une notification dans le portail des étudiants actifs.</p>
@@ -356,7 +610,75 @@ onMounted(() => undefined)
           </div>
         </form>
       </div>
-      <div class="col-12">
+      <div v-show="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
+        <section class="sky-panel">
+          <h2 class="h5">Dossiers étudiants (Recherche &amp; Création anti-doublon)</h2>
+          <p class="small text-muted">
+            Enregistrez un dossier étudiant après inscription physique sans créer automatiquement de compte utilisateur. Vérifiez les doublons avant création.
+          </p>
+          <p v-if="studentRecordMessage" class="alert alert-success py-2 small" role="status">{{ studentRecordMessage }}</p>
+          <p v-if="studentRecordError" class="alert alert-danger py-2 small" role="alert">{{ studentRecordError }}</p>
+          <form class="row g-2 align-items-end mb-3" @submit.prevent="createStudentRecord">
+            <div class="col-md-2">
+              <label class="form-label small" for="std-rec-nom">Nom *</label>
+              <input id="std-rec-nom" v-model="studentRecordForm.nom" class="form-control form-control-sm" minlength="2" maxlength="100" required @blur="checkStudentDuplicates" />
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small" for="std-rec-prenoms">Prénoms *</label>
+              <input id="std-rec-prenoms" v-model="studentRecordForm.prenoms" class="form-control form-control-sm" minlength="2" maxlength="150" required @blur="checkStudentDuplicates" />
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small" for="std-rec-matricule">Matricule (auto si vide)</label>
+              <input id="std-rec-matricule" v-model="studentRecordForm.matricule" class="form-control form-control-sm" maxlength="50" @blur="checkStudentDuplicates" />
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small" for="std-rec-email">Courriel</label>
+              <input id="std-rec-email" v-model="studentRecordForm.email" class="form-control form-control-sm" type="email" maxlength="160" @blur="checkStudentDuplicates" />
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small" for="std-rec-tel">Téléphone</label>
+              <input id="std-rec-tel" v-model="studentRecordForm.telephone" class="form-control form-control-sm" maxlength="40" placeholder="+223 70 00 00 00" />
+            </div>
+            <div class="col-md-2">
+              <button class="btn btn-primary btn-sm w-100" type="submit">Créer le dossier</button>
+            </div>
+          </form>
+          <div v-if="studentRecordDuplicates.length" class="alert alert-warning py-2 small" role="alert">
+            <strong>Correspondance(s) probable(s) détectée(s) :</strong>
+            <ul class="mb-0 mt-1">
+              <li v-for="dup in studentRecordDuplicates" :key="dup.id">
+                {{ dup.matricule }} — {{ dup.nom }} {{ dup.prenoms }}
+                <span v-if="dup.email">({{ dup.email }})</span>
+                · Compte : {{ dup.account_login ?? 'Aucun compte' }}
+              </li>
+            </ul>
+          </div>
+          <div class="d-flex gap-2 mb-2">
+            <input
+              v-model="studentRecordSearch"
+              class="form-control form-control-sm"
+              style="max-width: 320px"
+              placeholder="Rechercher un dossier (matricule, nom, courriel)…"
+              @keyup.enter="loadStudentRecords"
+            />
+            <button type="button" class="btn btn-outline-secondary btn-sm" @click="loadStudentRecords">Rechercher</button>
+          </div>
+          <div v-if="studentRecords.length" class="table-responsive" style="max-height: 220px">
+            <table class="table table-sm small mb-0">
+              <thead><tr><th>Matricule</th><th>Nom &amp; Prénoms</th><th>Courriel</th><th>Compte utilisateur</th></tr></thead>
+              <tbody>
+                <tr v-for="rec in studentRecords" :key="rec.id">
+                  <td>{{ rec.matricule }}</td>
+                  <td>{{ rec.nom }} {{ rec.prenoms }}</td>
+                  <td>{{ rec.email ?? '—' }}</td>
+                  <td>{{ rec.account_login ? `${rec.account_login} (${rec.account_statut})` : 'Aucun compte' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+      <div v-show="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
         <form class="sky-panel" @submit.prevent="createStudentAccount">
           <h2 class="h5">Créer un compte étudiant</h2>
           <p class="small text-muted">Le compte est lié à un dossier étudiant et reçoit uniquement le rôle Étudiant. Choisissez un mot de passe initial d’au moins 12 caractères.</p>
@@ -390,7 +712,7 @@ onMounted(() => undefined)
           </div>
         </form>
       </div>
-      <div class="col-12">
+      <div v-show="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
         <form id="student-password-reset-form" class="sky-panel" @submit.prevent="resetStudentPassword">
           <h2 class="h5">Réinitialiser le mot de passe étudiant</h2>
           <p class="small text-muted">Cette opération remplace le mot de passe d’un compte étudiant actif. Le nouveau mot de passe n’est jamais affiché ni retourné par l’API.</p>
@@ -416,7 +738,76 @@ onMounted(() => undefined)
           </div>
         </form>
       </div>
-      <div class="col-12">
+      <div v-show="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
+        <section class="sky-panel">
+          <h2 class="h5">Passation de mandat — Chef de département</h2>
+          <p class="small text-muted">
+            Un seul titulaire actif par département à un instant donné. La passation clôt le mandat actif précédent tout en conservant son historique et réutilise le compte enseignant existant.
+          </p>
+          <p v-if="handoverMessage" class="alert alert-success py-2 small" role="status">{{ handoverMessage }}</p>
+          <p v-if="handoverError" class="alert alert-danger py-2 small" role="alert">{{ handoverError }}</p>
+          <form class="row g-2 align-items-end mb-3" @submit.prevent="executeHandover">
+            <div class="col-md-3">
+              <label class="form-label small" for="handover-dept">Département</label>
+              <select id="handover-dept" v-model="handoverForm.departmentId" class="form-select form-select-sm" required>
+                <option value="" disabled>Choisir un département</option>
+                <option v-for="dept in departmentHeadOptions.departments" :key="dept.id" :value="dept.id">{{ dept.label }}</option>
+              </select>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small" for="handover-teacher">Enseignant titulaire</label>
+              <select id="handover-teacher" v-model="handoverForm.teacherId" class="form-select form-select-sm" required>
+                <option value="" disabled>Choisir un enseignant</option>
+                <option v-for="t in mandatesState.eligibleTeachers" :key="t.id" :value="t.id">
+                  {{ t.code }} — {{ t.nom }} {{ t.prenoms }} {{ t.account_login ? `(${t.account_login})` : '(sans compte)' }}
+                </option>
+              </select>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small" for="handover-from">Prise d’effet</label>
+              <input id="handover-from" v-model="handoverForm.validFrom" class="form-control form-control-sm" type="date" required />
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small" for="handover-ref">Référence nomination</label>
+              <input id="handover-ref" v-model="handoverForm.appointmentReference" class="form-control form-control-sm" maxlength="100" required />
+            </div>
+            <div class="col-md-2">
+              <button class="btn btn-warning btn-sm w-100" type="submit" :disabled="!mandatesState.eligibleTeachers.length || !departmentHeadOptions.departments.length">
+                Nommer / Passer le mandat
+              </button>
+            </div>
+            <template v-if="selectedHandoverTeacher && !selectedHandoverTeacher.account_id">
+              <div class="col-md-4">
+                <label class="form-label small" for="handover-login">Identifiant (nouveau compte)</label>
+                <input id="handover-login" v-model="handoverForm.login" class="form-control form-control-sm" minlength="3" maxlength="80" required />
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small" for="handover-email">Courriel</label>
+                <input id="handover-email" v-model="handoverForm.email" class="form-control form-control-sm" type="email" maxlength="160" required />
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small" for="handover-pw">Mot de passe initial (12+ car.)</label>
+                <input id="handover-pw" v-model="handoverForm.initialPassword" class="form-control form-control-sm" type="password" minlength="12" maxlength="72" required />
+              </div>
+            </template>
+          </form>
+          <div v-if="mandatesState.mandates.length" class="table-responsive" style="max-height: 200px">
+            <table class="table table-sm small mb-0">
+              <thead><tr><th>Département</th><th>Titulaire</th><th>Période</th><th>Référence</th><th>Statut</th></tr></thead>
+              <tbody>
+                <tr v-for="m in mandatesState.mandates" :key="m.id">
+                  <td>{{ m.department_code }} · {{ m.department_label }}</td>
+                  <td>{{ m.prenoms }} {{ m.nom }} ({{ m.login }})</td>
+                  <td>{{ m.date_debut }} → {{ m.date_fin ?? 'En cours' }}</td>
+                  <td>{{ m.reference_nomination ?? '—' }}</td>
+                  <td>{{ m.statut }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+      <div v-show="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
         <form class="sky-panel" @submit.prevent="createTeacherAccount">
           <h2 class="h5">Créer un compte enseignant</h2>
           <p class="small text-muted">Chaque compte est lié à une fiche enseignant et reçoit uniquement l’accès enseignant. Un chef de département conserve un seul compte avec ses deux rôles.</p>
@@ -453,7 +844,7 @@ onMounted(() => undefined)
           </div>
         </form>
       </div>
-      <div class="col-12">
+      <div v-show="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
         <form class="sky-panel" @submit.prevent="createDepartmentHeadAccount">
           <h2 class="h5">Créer un compte de chef de département</h2>
           <p class="small text-muted">Le compte est lié à un enseignant et à une nomination datée; son accès est limité au département choisi. Le mot de passe est stocké sous forme hachée.</p>
@@ -511,7 +902,7 @@ onMounted(() => undefined)
           </div>
         </form>
       </div>
-      <div class="col-md-3">
+      <div v-show="adminSection === 'all' || adminSection === 'referentiel'" class="col-md-3">
         <div class="sky-panel">
           <label class="form-label">Module</label>
           <select v-model="selected" class="form-select">
@@ -521,7 +912,7 @@ onMounted(() => undefined)
           </select>
         </div>
       </div>
-      <div class="col-md-9">
+      <div v-show="adminSection === 'all' || adminSection === 'referentiel'" class="col-md-9">
         <div class="sky-panel">
           <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
             <h2 class="h5 mb-0">{{ selected.replace(/_/g, ' ') }}</h2>

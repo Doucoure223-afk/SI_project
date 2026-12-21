@@ -384,8 +384,9 @@ public class RequestCommunicationController {
   }
 
   private String requestReference(UUID requestId) {
-    return jdbc.queryForObject(
-        "select reference_unique from demande_etudiant where id = ?", String.class, requestId);
+    var row = jdbc.queryForMap(
+        "select reference_unique, objet from demande_etudiant where id = ?", requestId);
+    return row.get("reference_unique") + " (« " + row.get("objet") + " »)";
   }
 
   private UUID userId(Authentication authentication) {

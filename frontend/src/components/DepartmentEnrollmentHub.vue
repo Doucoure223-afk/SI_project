@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { formatDateFr } from '../utils/formatters'
 import {
   departmentApi,
   type DepartmentEnrollment,
-  type DepartmentStudentRecord,
   type EnrollmentReferences,
 } from '../services/api'
 
@@ -11,59 +11,34 @@ const props = defineProps<{ departmentId: string }>()
 
 const references = ref<EnrollmentReferences>({ programs: [], promotions: [], groups: [] })
 const enrollments = ref<DepartmentEnrollment[]>([])
-const students = ref<DepartmentStudentRecord[]>([])
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
 const notice = ref('')
-const useExistingStudent = ref(false)
-const transferTarget = ref<DepartmentEnrollment | null>(null)
 
-const enrollmentForm = reactive({
-  studentId: '',
-  nom: '',
-  prenoms: '',
-  dateNaissance: '',
-  email: '',
-  telephone: '',
+const filters = reactive({
+  query: '',
+  academicYear: '',
+  programCode: '',
   promotionId: '',
-  programId: '',
-  groupId: '',
-  enrolledAt: new Date().toISOString().slice(0, 10),
+  classCode: '',
+  groupFilter: '',
+  status: '',
 })
+const sortBy = ref<'nom' | 'matricule' | 'date' | 'classe' | 'statut'>('nom')
+const sortDirection = ref<'asc' | 'desc'>('asc')
+const currentPage = ref(1)
+const pageSize = 15
+
 const groupForm = reactive({ classId: '', code: '', label: '' })
-const transferForm = reactive({
-  promotionId: '',
-  programId: '',
-  groupId: '',
-  effectiveOn: '',
-  reason: '',
-})
+const showGroupForm = ref(false)
 
-const enrollmentPrograms = computed(() =>
-  references.value.programs.filter((program) => {
-    const promotion = references.value.promotions.find((item) => item.id === enrollmentForm.promotionId)
-    return !promotion || promotion.class_id === program.class_id
-  }),
-)
-const enrollmentGroups = computed(() =>
-  references.value.groups.filter((group) => {
-    const program = enrollmentPrograms.value.find((item) => item.id === enrollmentForm.programId)
-    return !program || group.class_id === program.class_id
-  }),
-)
-const transferPrograms = computed(() =>
-  references.value.programs.filter((program) => {
-    const promotion = references.value.promotions.find((item) => item.id === transferForm.promotionId)
-    return !promotion || promotion.class_id === program.class_id
-  }),
-)
-const transferGroups = computed(() =>
-  references.value.groups.filter((group) => {
-    const program = transferPrograms.value.find((item) => item.id === transferForm.programId)
-    return !program || group.class_id === program.class_id
-  }),
-)
+type StudentDetailData = Awaited<ReturnType<typeof departmentApi.enrollmentStudentDetail>>
+const detailTarget = ref<DepartmentEnrollment | null>(null)
+const studentDetail = ref<StudentDetailData | null>(null)
+const loadingDetail = ref(false)
+const detailError = ref('')
+
 const groupClasses = computed(() =>
   [...new Map(references.value.programs.map((program) => [program.class_id, {
     id: program.class_id,
@@ -71,25 +46,116 @@ const groupClasses = computed(() =>
     label: program.class_label,
   }])).values()],
 )
-const pendingEnrollments = computed(() => enrollments.value.filter((item) => item.status === 'BROUILLON'))
+
+const academicYearOptions = computed(() =>
+  [...new Set(enrollments.value.map((e) => e.academic_year))].sort().reverse(),
+)
+const programOptions = computed(() =>
+  [...new Set(enrollments.value.map((e) => e.program_code))].sort(),
+)
+const promotionOptions = computed(() =>
+  [...new Map(enrollments.value.map((e) => [e.promotion_id, { id: e.promotion_id, label: e.promotion_label }])).values()],
+)
+const classOptions = computed(() =>
+  [...new Set(enrollments.value.map((e) => e.class_code))].sort(),
+)
+const groupOptions = computed(() =>
+  [...new Set(enrollments.value.map((e) => e.group_code).filter((g): g is string => Boolean(g)))].sort(),
+)
+const statusOptions = computed(() =>
+  [...new Set(enrollments.value.map((e) => e.status))].sort(),
+)
+
+const hasActiveFilters = computed(() =>
+  Boolean(
+    filters.query.trim()
+      || filters.academicYear
+      || filters.programCode
+      || filters.promotionId
+      || filters.classCode
+      || filters.groupFilter
+      || filters.status,
+  ),
+)
+
+const filteredEnrollments = computed(() => {
+  const q = filters.query.trim().toLowerCase()
+  const list = enrollments.value.filter((item) => {
+    if (q) {
+      const haystack = `${item.matricule} ${item.nom} ${item.prenoms} ${item.reference} ${item.email ?? ''}`.toLowerCase()
+      if (!haystack.includes(q)) return false
+    }
+    if (filters.academicYear && item.academic_year !== filters.academicYear) return false
+    if (filters.programCode && item.program_code !== filters.programCode) return false
+    if (filters.promotionId && item.promotion_id !== filters.promotionId) return false
+    if (filters.classCode && item.class_code !== filters.classCode) return false
+    if (filters.groupFilter === '__NONE__' && item.group_code !== null) return false
+    if (filters.groupFilter && filters.groupFilter !== '__NONE__' && item.group_code !== filters.groupFilter) return false
+    if (filters.status && item.status !== filters.status) return false
+    return true
+  })
+
+  const dir = sortDirection.value === 'asc' ? 1 : -1
+  return [...list].sort((a, b) => {
+    switch (sortBy.value) {
+      case 'matricule':
+        return a.matricule.localeCompare(b.matricule) * dir
+      case 'date':
+        return a.enrolled_at.localeCompare(b.enrolled_at) * dir
+      case 'classe':
+        return a.class_code.localeCompare(b.class_code) * dir
+      case 'statut':
+        return a.status.localeCompare(b.status) * dir
+      case 'nom':
+      default:
+        return `${a.nom} ${a.prenoms}`.localeCompare(`${b.nom} ${b.prenoms}`) * dir
+    }
+  })
+})
+
+const totalPages = computed(() => Math.max(1, Math.ceil(filteredEnrollments.value.length / pageSize)))
+const paginatedEnrollments = computed(() => {
+  const start = (currentPage.value - 1) * pageSize
+  return filteredEnrollments.value.slice(start, start + pageSize)
+})
+
+const withoutGroupCount = computed(() => enrollments.value.filter((e) => !e.group_code).length)
+
+watch(
+  () => ({ ...filters, sortBy: sortBy.value, sortDirection: sortDirection.value }),
+  () => { currentPage.value = 1 },
+)
+
+function resetFilters() {
+  filters.query = ''
+  filters.academicYear = ''
+  filters.programCode = ''
+  filters.promotionId = ''
+  filters.classCode = ''
+  filters.groupFilter = ''
+  filters.status = ''
+}
+
+function toggleSort(column: typeof sortBy.value) {
+  if (sortBy.value === column) {
+    sortDirection.value = sortDirection.value === 'asc' ? 'desc' : 'asc'
+  } else {
+    sortBy.value = column
+    sortDirection.value = 'asc'
+  }
+}
 
 async function load() {
   if (!props.departmentId) return
   loading.value = true
   error.value = ''
   try {
-    const [nextReferences, nextEnrollments, nextStudents] = await Promise.all([
+    const [nextReferences, nextEnrollments] = await Promise.all([
       departmentApi.enrollmentReferences(props.departmentId),
       departmentApi.enrollments(props.departmentId),
-      departmentApi.studentRecords(props.departmentId),
     ])
     references.value = nextReferences
     enrollments.value = nextEnrollments
-    students.value = nextStudents
-    if (!enrollmentForm.promotionId) enrollmentForm.promotionId = nextReferences.promotions[0]?.id ?? ''
-    if (!enrollmentForm.programId) enrollmentForm.programId = enrollmentPrograms.value[0]?.id ?? ''
-    if (!transferForm.promotionId) transferForm.promotionId = nextReferences.promotions[0]?.id ?? ''
-    if (!transferForm.programId) transferForm.programId = transferPrograms.value[0]?.id ?? ''
     if (!groupForm.classId) groupForm.classId = groupClasses.value[0]?.id ?? ''
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : 'Chargement de la scolarité impossible.'
@@ -98,122 +164,70 @@ async function load() {
   }
 }
 
-function resetNotice() {
-  error.value = ''
-  notice.value = ''
-}
-
-async function createEnrollment() {
-  resetNotice()
-  saving.value = true
+async function openStudentDetail(enrollment: DepartmentEnrollment) {
+  detailTarget.value = enrollment
+  studentDetail.value = null
+  detailError.value = ''
+  loadingDetail.value = true
   try {
-    const result = await departmentApi.createEnrollment(props.departmentId, {
-      ...(useExistingStudent.value
-        ? { studentId: enrollmentForm.studentId }
-        : {
-            nom: enrollmentForm.nom,
-            prenoms: enrollmentForm.prenoms,
-            dateNaissance: enrollmentForm.dateNaissance || null,
-            email: enrollmentForm.email || null,
-            telephone: enrollmentForm.telephone || null,
-          }),
-      promotionId: enrollmentForm.promotionId,
-      programId: enrollmentForm.programId,
-      groupId: enrollmentForm.groupId || null,
-      enrolledAt: enrollmentForm.enrolledAt,
-    })
-    notice.value = `Inscription ${result.reference} créée en brouillon. Matricule étudiant : ${result.matricule}.`
-    Object.assign(enrollmentForm, {
-      studentId: '',
-      nom: '',
-      prenoms: '',
-      dateNaissance: '',
-      email: '',
-      telephone: '',
-      groupId: '',
-    })
-    await load()
+    studentDetail.value = await departmentApi.enrollmentStudentDetail(props.departmentId, enrollment.student_id)
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'Création de l’inscription impossible.'
+    detailError.value = reason instanceof Error ? reason.message : 'Chargement de la fiche étudiant impossible.'
   } finally {
-    saving.value = false
+    loadingDetail.value = false
   }
 }
 
-async function validateEnrollment(enrollment: DepartmentEnrollment) {
-  resetNotice()
-  saving.value = true
-  try {
-    const result = await departmentApi.validateEnrollment(props.departmentId, enrollment.enrollment_id)
-    notice.value = `Inscription validée; ${result.coursesEnrolled} unité(s) du programme ont été inscrites automatiquement.`
-    await load()
-  } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'Validation de l’inscription impossible.'
-  } finally {
-    saving.value = false
-  }
+function closeStudentDetail() {
+  detailTarget.value = null
+  studentDetail.value = null
+  detailError.value = ''
 }
 
-function openTransfer(enrollment: DepartmentEnrollment) {
-  transferTarget.value = enrollment
-  transferForm.promotionId = references.value.promotions.find(
-    (promotion) => promotion.academic_year_id === enrollmentProgramYear(enrollment),
-  )?.id ?? ''
-  if (!transferForm.promotionId) {
-    transferForm.promotionId = references.value.promotions.find(
-      (promotion) => promotion.id !== enrollment.promotion_id,
-    )?.id ?? ''
-  }
-  transferForm.programId = transferPrograms.value.find(
-    (program) => program.class_id === references.value.promotions.find(
-      (promotion) => promotion.id === transferForm.promotionId,
-    )?.class_id,
-  )?.id ?? ''
-  transferForm.groupId = ''
-  const tomorrow = new Date()
-  tomorrow.setDate(tomorrow.getDate() + 1)
-  transferForm.effectiveOn = tomorrow.toISOString().slice(0, 10)
-  transferForm.reason = ''
-  resetNotice()
+function escapeCsvCell(value: string | null | undefined): string {
+  const safe = String(value ?? '').replace(/"/g, '""')
+  return `"${safe}"`
 }
 
-function enrollmentProgramYear(enrollment: DepartmentEnrollment) {
-  return references.value.promotions.find((promotion) => promotion.id === enrollment.promotion_id)?.academic_year_id
-}
+function exportFilteredCsv() {
+  const headers = ['Matricule', 'Nom', 'Prénoms', 'Année académique', 'Promotion', 'Classe', 'Groupe', 'Programme', 'Statut', 'Date inscription', 'Référence']
+  const rows = filteredEnrollments.value.map((item) => [
+    item.matricule,
+    item.nom,
+    item.prenoms,
+    item.academic_year,
+    item.promotion_label,
+    item.class_code,
+    item.group_code ?? 'Sans groupe',
+    `${item.program_code} v${item.program_version}`,
+    item.status,
+    item.enrolled_at,
+    item.reference,
+  ].map(escapeCsvCell).join(';'))
 
-async function transfer() {
-  if (!transferTarget.value) return
-  resetNotice()
-  saving.value = true
-  try {
-    await departmentApi.transferEnrollment(props.departmentId, transferTarget.value.enrollment_id, {
-      programId: transferForm.programId,
-      promotionId: transferForm.promotionId,
-      groupId: transferForm.groupId || null,
-      effectiveOn: transferForm.effectiveOn,
-      reason: transferForm.reason,
-    })
-    notice.value = `Transfert de ${transferTarget.value.matricule} enregistré avec son historique.`
-    transferTarget.value = null
-    await load()
-  } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'Transfert impossible.'
-  } finally {
-    saving.value = false
-  }
+  const csvContent = `\uFEFF${headers.map(escapeCsvCell).join(';')}\n${rows.join('\n')}`
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `scolarite-inscriptions-${new Date().toISOString().slice(0, 10)}.csv`
+  link.click()
+  URL.revokeObjectURL(url)
 }
 
 async function createGroup() {
-  resetNotice()
+  error.value = ''
+  notice.value = ''
   saving.value = true
   try {
     const group = await departmentApi.createGroup(props.departmentId, groupForm.classId, {
       code: groupForm.code,
       label: groupForm.label,
     })
-    notice.value = `Groupe ${group.code} créé pour ${group.label}.`
+    notice.value = `Groupe pédagogique ${group.code} créé.`
     groupForm.code = ''
     groupForm.label = ''
+    showGroupForm.value = false
     await load()
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : 'Création du groupe impossible.'
@@ -223,21 +237,7 @@ async function createGroup() {
 }
 
 watch(() => props.departmentId, load)
-watch(() => enrollmentForm.promotionId, () => {
-  if (!enrollmentPrograms.value.some((program) => program.id === enrollmentForm.programId)) {
-    enrollmentForm.programId = enrollmentPrograms.value[0]?.id ?? ''
-  }
-  enrollmentForm.groupId = ''
-})
-watch(() => enrollmentForm.programId, () => { enrollmentForm.groupId = '' })
-watch(() => transferForm.promotionId, () => {
-  if (!transferPrograms.value.some((program) => program.id === transferForm.programId)) {
-    transferForm.programId = transferPrograms.value[0]?.id ?? ''
-  }
-  transferForm.groupId = ''
-})
-watch(() => transferForm.programId, () => { transferForm.groupId = '' })
-watch(() => groupForm.classId, () => {
+watch(() => groupClasses.value, () => {
   if (!groupClasses.value.some((item) => item.id === groupForm.classId)) {
     groupForm.classId = groupClasses.value[0]?.id ?? ''
   }
@@ -250,200 +250,293 @@ onMounted(load)
   <section class="enrollment-workspace">
     <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
       <div>
-        <h2 class="h4 mb-1">Gestion de la scolarité</h2>
-        <p class="small text-muted mb-0">Dossiers, inscriptions annuelles et transferts du département.</p>
+        <h2 class="h4 mb-1">Scolarité &amp; inscriptions du département</h2>
+        <p class="small text-muted mb-0">
+          Consultation en lecture seule des inscriptions annuelles et des inscriptions pédagogiques aux UE/EC dans votre périmètre.
+        </p>
       </div>
-      <button class="btn btn-outline-secondary btn-sm" type="button" :disabled="loading || saving" @click="load">
-        <i class="fas fa-sync-alt me-1" />Actualiser
-      </button>
+      <div class="d-flex flex-wrap gap-2">
+        <button
+          class="btn btn-outline-primary btn-sm"
+          type="button"
+          :disabled="!filteredEnrollments.length"
+          @click="exportFilteredCsv"
+        >
+          <i class="fas fa-file-csv me-1" aria-hidden="true" />Exporter CSV
+        </button>
+        <button
+          class="btn btn-outline-secondary btn-sm"
+          type="button"
+          @click="showGroupForm = !showGroupForm"
+        >
+          <i class="fas fa-users me-1" aria-hidden="true" />
+          {{ showGroupForm ? 'Masquer groupe' : 'Nouveau groupe pédagogique' }}
+        </button>
+        <button class="btn btn-outline-secondary btn-sm" type="button" :disabled="loading || saving" @click="load">
+          <i class="fas fa-sync-alt me-1" aria-hidden="true" />Actualiser
+        </button>
+      </div>
+    </div>
+
+    <div class="alert alert-info py-2 small" role="note">
+      <strong>Périmètre :</strong> l’inscription administrative (création de dossier, validation administrative, paiement) relève des services administratifs compétents.
+      Cette vue permet le suivi des inscriptions existantes et la consultation des inscriptions pédagogiques aux UE/EC.
     </div>
 
     <p v-if="error" class="alert alert-danger py-2" role="alert">{{ error }}</p>
     <p v-if="notice" class="alert alert-success py-2" role="status">{{ notice }}</p>
-    <p v-if="loading" class="small text-muted" role="status">Chargement des dossiers…</p>
+    <p v-if="loading" class="small text-muted" role="status">Chargement des inscriptions…</p>
 
-    <div class="row g-3">
-      <div class="col-xl-8">
-        <form class="sky-panel h-100" @submit.prevent="createEnrollment">
-          <h3 class="h5">Créer une inscription annuelle</h3>
-          <p class="small text-muted">
-            Le matricule est généré automatiquement. L’inscription reste en brouillon jusqu’à sa validation.
-          </p>
-          <div class="d-flex flex-wrap gap-3 mb-3">
-            <label class="form-check">
-              <input v-model="useExistingStudent" class="form-check-input" type="radio" :value="false" name="student-mode" />
-              <span class="form-check-label">Nouveau dossier étudiant</span>
-            </label>
-            <label class="form-check">
-              <input v-model="useExistingStudent" class="form-check-input" type="radio" :value="true" name="student-mode" />
-              <span class="form-check-label">Étudiant déjà inscrit dans le département</span>
-            </label>
-          </div>
-
-          <div v-if="useExistingStudent" class="mb-3">
-            <label class="form-label" for="enrollment-student">Dossier étudiant</label>
-            <select id="enrollment-student" v-model="enrollmentForm.studentId" class="form-select" required>
-              <option value="" disabled>Choisir un étudiant</option>
-              <option v-for="student in students" :key="student.id" :value="student.id">
-                {{ student.matricule }} — {{ student.nom }} {{ student.prenoms }}
-              </option>
-            </select>
-            <p v-if="!students.length" class="small text-muted mt-1 mb-0">Aucun dossier étudiant existant dans ce département.</p>
-          </div>
-          <div v-else class="row g-2 mb-3">
-            <div class="col-md-6">
-              <label class="form-label" for="enrollment-last-name">Nom</label>
-              <input id="enrollment-last-name" v-model="enrollmentForm.nom" class="form-control" maxlength="100" required />
-            </div>
-            <div class="col-md-6">
-              <label class="form-label" for="enrollment-first-name">Prénoms</label>
-              <input id="enrollment-first-name" v-model="enrollmentForm.prenoms" class="form-control" maxlength="150" required />
-            </div>
-            <div class="col-md-4">
-              <label class="form-label" for="enrollment-birth-date">Date de naissance</label>
-              <input id="enrollment-birth-date" v-model="enrollmentForm.dateNaissance" class="form-control" type="date" />
-            </div>
-            <div class="col-md-4">
-              <label class="form-label" for="enrollment-email">Courriel</label>
-              <input id="enrollment-email" v-model="enrollmentForm.email" class="form-control" type="email" maxlength="160" />
-            </div>
-            <div class="col-md-4">
-              <label class="form-label" for="enrollment-phone">Téléphone</label>
-              <input id="enrollment-phone" v-model="enrollmentForm.telephone" class="form-control" maxlength="40" />
-            </div>
-          </div>
-
-          <div class="row g-2 align-items-end">
-            <div class="col-md-6">
-              <label class="form-label" for="enrollment-promotion">Promotion et année</label>
-              <select id="enrollment-promotion" v-model="enrollmentForm.promotionId" class="form-select" required>
-                <option value="" disabled>Choisir une promotion</option>
-                <option v-for="promotion in references.promotions" :key="promotion.id" :value="promotion.id">
-                  {{ promotion.academic_year }} · {{ promotion.label }}
-                </option>
-              </select>
-            </div>
-            <div class="col-md-6">
-              <label class="form-label" for="enrollment-program">Programme actif</label>
-              <select id="enrollment-program" v-model="enrollmentForm.programId" class="form-select" required>
-                <option value="" disabled>Choisir un programme</option>
-                <option v-for="program in enrollmentPrograms" :key="program.id" :value="program.id">
-                  {{ program.code }} v{{ program.version }} · {{ program.class_label }}
-                </option>
-              </select>
-            </div>
-            <div class="col-md-4">
-              <label class="form-label" for="enrollment-group">Groupe (facultatif)</label>
-              <select id="enrollment-group" v-model="enrollmentForm.groupId" class="form-select">
-                <option value="">Aucun groupe</option>
-                <option v-for="group in enrollmentGroups" :key="group.id" :value="group.id">{{ group.code }} · {{ group.label }}</option>
-              </select>
-            </div>
-            <div class="col-md-4">
-              <label class="form-label" for="enrollment-date">Date d’inscription</label>
-              <input id="enrollment-date" v-model="enrollmentForm.enrolledAt" class="form-control" type="date" required />
-            </div>
-            <div class="col-md-4">
-              <button class="btn btn-primary w-100" type="submit" :disabled="saving || !references.promotions.length || !enrollmentPrograms.length || (useExistingStudent && !students.length)">
-                Créer le brouillon
-              </button>
-            </div>
-          </div>
-        </form>
-      </div>
-
-      <div class="col-xl-4">
-        <form class="sky-panel h-100" @submit.prevent="createGroup">
-          <h3 class="h5">Créer un groupe pédagogique</h3>
-          <p class="small text-muted">Le groupe ne peut être affecté qu’aux étudiants de sa classe.</p>
-          <label class="form-label" for="group-class">Classe</label>
-          <select id="group-class" v-model="groupForm.classId" class="form-select mb-2" required>
+    <form v-if="showGroupForm" class="sky-panel mb-3" @submit.prevent="createGroup">
+      <h3 class="h6 mb-2">Créer un groupe pédagogique</h3>
+      <div class="row g-2 align-items-end">
+        <div class="col-md-4">
+          <label class="form-label small" for="group-class">Classe</label>
+          <select id="group-class" v-model="groupForm.classId" class="form-select form-select-sm" required>
             <option value="" disabled>Choisir une classe</option>
             <option v-for="item in groupClasses" :key="item.id" :value="item.id">{{ item.code }} · {{ item.label }}</option>
           </select>
-          <label class="form-label" for="group-code">Code</label>
-          <input id="group-code" v-model="groupForm.code" class="form-control mb-2" maxlength="40" required />
-          <label class="form-label" for="group-label">Libellé</label>
-          <input id="group-label" v-model="groupForm.label" class="form-control mb-3" maxlength="120" required />
-          <button class="btn btn-outline-primary" type="submit" :disabled="saving || !groupClasses.length">Créer le groupe</button>
-        </form>
-      </div>
-    </div>
-
-    <section class="sky-panel mt-3">
-      <div class="d-flex justify-content-between align-items-center gap-2 mb-3">
-        <div>
-          <h3 class="h5 mb-1">Inscriptions et historique courant</h3>
-          <p class="small text-muted mb-0">{{ pendingEnrollments.length }} brouillon(s) à valider · {{ enrollments.length }} inscription(s)</p>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label small" for="group-code">Code</label>
+          <input id="group-code" v-model="groupForm.code" class="form-control form-control-sm" maxlength="40" required />
+        </div>
+        <div class="col-md-3">
+          <label class="form-label small" for="group-label">Libellé</label>
+          <input id="group-label" v-model="groupForm.label" class="form-control form-control-sm" maxlength="120" required />
+        </div>
+        <div class="col-md-2">
+          <button class="btn btn-primary btn-sm w-100" type="submit" :disabled="saving || !groupClasses.length">Créer</button>
         </div>
       </div>
+    </form>
+
+    <section class="sky-panel mb-3" aria-label="Filtres de scolarité">
+      <div class="row g-2 align-items-end">
+        <div class="col-md-3">
+          <label class="form-label small" for="scolarite-search">Recherche</label>
+          <input
+            id="scolarite-search"
+            v-model="filters.query"
+            class="form-control form-control-sm"
+            placeholder="Matricule, nom, référence…"
+          />
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small" for="scolarite-year">Année</label>
+          <select id="scolarite-year" v-model="filters.academicYear" class="form-select form-select-sm">
+            <option value="">Toutes</option>
+            <option v-for="year in academicYearOptions" :key="year" :value="year">{{ year }}</option>
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small" for="scolarite-program">Programme</label>
+          <select id="scolarite-program" v-model="filters.programCode" class="form-select form-select-sm">
+            <option value="">Tous</option>
+            <option v-for="code in programOptions" :key="code" :value="code">{{ code }}</option>
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small" for="scolarite-promotion">Promotion</label>
+          <select id="scolarite-promotion" v-model="filters.promotionId" class="form-select form-select-sm">
+            <option value="">Toutes</option>
+            <option v-for="promo in promotionOptions" :key="promo.id" :value="promo.id">{{ promo.label }}</option>
+          </select>
+        </div>
+        <div class="col-md-1">
+          <label class="form-label small" for="scolarite-class">Classe</label>
+          <select id="scolarite-class" v-model="filters.classCode" class="form-select form-select-sm">
+            <option value="">Toutes</option>
+            <option v-for="code in classOptions" :key="code" :value="code">{{ code }}</option>
+          </select>
+        </div>
+        <div class="col-md-1">
+          <label class="form-label small" for="scolarite-group">Groupe</label>
+          <select id="scolarite-group" v-model="filters.groupFilter" class="form-select form-select-sm">
+            <option value="">Tous</option>
+            <option value="__NONE__">Sans groupe</option>
+            <option v-for="code in groupOptions" :key="code" :value="code">{{ code }}</option>
+          </select>
+        </div>
+        <div class="col-md-1">
+          <label class="form-label small" for="scolarite-status">Statut</label>
+          <select id="scolarite-status" v-model="filters.status" class="form-select form-select-sm">
+            <option value="">Tous</option>
+            <option v-for="st in statusOptions" :key="st" :value="st">{{ st }}</option>
+          </select>
+        </div>
+      </div>
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-2 small text-muted">
+        <span>
+          {{ filteredEnrollments.length }} inscription(s) affichée(s) sur {{ enrollments.length }}
+          <template v-if="withoutGroupCount > 0"> · {{ withoutGroupCount }} sans groupe</template>
+        </span>
+        <button
+          v-if="hasActiveFilters"
+          type="button"
+          class="btn btn-link btn-sm p-0"
+          @click="resetFilters"
+        >
+          Réinitialiser les filtres
+        </button>
+      </div>
+    </section>
+
+    <section class="sky-panel">
       <div class="table-responsive">
         <table class="sky-table table table-sm align-middle mb-0">
           <thead>
             <tr>
-              <th>Étudiant</th>
+              <th>
+                <button type="button" class="btn btn-link btn-sm p-0 fw-semibold text-decoration-none" @click="toggleSort('nom')">
+                  Étudiant
+                </button>
+              </th>
               <th>Année / promotion</th>
-              <th>Classe / groupe</th>
+              <th>
+                <button type="button" class="btn btn-link btn-sm p-0 fw-semibold text-decoration-none" @click="toggleSort('classe')">
+                  Classe / groupe
+                </button>
+              </th>
               <th>Programme</th>
-              <th>Statut</th>
-              <th>Depuis</th>
-              <th>Actions</th>
+              <th>
+                <button type="button" class="btn btn-link btn-sm p-0 fw-semibold text-decoration-none" @click="toggleSort('statut')">
+                  Statut
+                </button>
+              </th>
+              <th>
+                <button type="button" class="btn btn-link btn-sm p-0 fw-semibold text-decoration-none" @click="toggleSort('date')">
+                  Période
+                </button>
+              </th>
+              <th>Fiche</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="enrollment in enrollments" :key="enrollment.enrollment_id">
-              <td><strong>{{ enrollment.nom }} {{ enrollment.prenoms }}</strong><div class="small text-muted">{{ enrollment.matricule }}</div></td>
-              <td>{{ enrollment.academic_year }}<div class="small text-muted">{{ enrollment.promotion_label }}</div></td>
-              <td>{{ enrollment.class_code }}<div class="small text-muted">{{ enrollment.group_code ?? 'Sans groupe' }}</div></td>
-              <td>{{ enrollment.program_code }} v{{ enrollment.program_version }}</td>
-              <td><span class="status-badge" :class="{ 'status-active': enrollment.status === 'VALIDEE' }">{{ enrollment.status }}</span></td>
-              <td>{{ enrollment.placement_from }}<div v-if="enrollment.placement_until" class="small text-muted">Jusqu’au {{ enrollment.placement_until }}</div></td>
+            <tr v-for="enrollment in paginatedEnrollments" :key="enrollment.enrollment_id">
               <td>
-                <div class="d-flex gap-1">
-                  <button v-if="enrollment.status === 'BROUILLON'" class="btn btn-sm btn-outline-primary" type="button" :disabled="saving" @click="validateEnrollment(enrollment)">Valider</button>
-                  <button v-else class="btn btn-sm btn-outline-secondary" type="button" :disabled="saving" @click="openTransfer(enrollment)">Transférer</button>
+                <strong>{{ enrollment.nom }} {{ enrollment.prenoms }}</strong>
+                <div class="small text-muted">{{ enrollment.matricule }}</div>
+              </td>
+              <td>
+                {{ enrollment.academic_year }}
+                <div class="small text-muted">{{ enrollment.promotion_label }}</div>
+              </td>
+              <td>
+                {{ enrollment.class_code }}
+                <div class="small text-muted">{{ enrollment.group_code ?? 'Sans groupe' }}</div>
+              </td>
+              <td>{{ enrollment.program_code }} v{{ enrollment.program_version }}</td>
+              <td>
+                <span class="status-badge" :class="{ 'status-active': enrollment.status === 'VALIDEE' }">
+                  {{ enrollment.status }}
+                </span>
+              </td>
+              <td>
+                {{ formatDateFr(enrollment.placement_from) }}
+                <div v-if="enrollment.placement_until" class="small text-muted">
+                  Jusqu’au {{ formatDateFr(enrollment.placement_until) }}
                 </div>
               </td>
+              <td>
+                <button class="btn btn-sm btn-outline-primary" type="button" @click="openStudentDetail(enrollment)">
+                  Consulter
+                </button>
+              </td>
             </tr>
-            <tr v-if="!enrollments.length">
-              <td colspan="7" class="text-center text-muted py-4">Aucune inscription dans ce département.</td>
+            <tr v-if="!filteredEnrollments.length">
+              <td colspan="7" class="text-center text-muted py-4">
+                {{ hasActiveFilters ? 'Aucune inscription ne correspond aux critères sélectionnés.' : 'Aucune inscription enregistrée dans ce département.' }}
+              </td>
             </tr>
           </tbody>
         </table>
       </div>
+
+      <div v-if="totalPages > 1" class="d-flex justify-content-between align-items-center mt-3 small">
+        <span class="text-muted">Page {{ currentPage }} / {{ totalPages }}</span>
+        <div class="d-flex gap-2">
+          <button
+            type="button"
+            class="btn btn-outline-secondary btn-sm"
+            :disabled="currentPage <= 1"
+            @click="currentPage--"
+          >
+            Précédent
+          </button>
+          <button
+            type="button"
+            class="btn btn-outline-secondary btn-sm"
+            :disabled="currentPage >= totalPages"
+            @click="currentPage++"
+          >
+            Suivant
+          </button>
+        </div>
+      </div>
     </section>
 
-    <div v-if="transferTarget" class="dialog-backdrop" @click.self="transferTarget = null">
-      <section class="edit-dialog" role="dialog" aria-modal="true" aria-labelledby="transfer-dialog-title">
-        <h2 id="transfer-dialog-title" class="h5">Transférer {{ transferTarget.matricule }}</h2>
-        <p class="small text-muted">Le placement actuel sera clôturé la veille de la date d’effet; les cours et résultats passés restent conservés.</p>
-        <form @submit.prevent="transfer">
-          <label class="form-label" for="transfer-promotion">Promotion cible (même année)</label>
-          <select id="transfer-promotion" v-model="transferForm.promotionId" class="form-select mb-2" required>
-            <option value="" disabled>Choisir une promotion</option>
-            <option v-for="promotion in references.promotions.filter((item) => item.academic_year_id === enrollmentProgramYear(transferTarget!))" :key="promotion.id" :value="promotion.id">
-              {{ promotion.label }}
-            </option>
-          </select>
-          <label class="form-label" for="transfer-program">Programme actif de la classe cible</label>
-          <select id="transfer-program" v-model="transferForm.programId" class="form-select mb-2" required>
-            <option value="" disabled>Choisir un programme</option>
-            <option v-for="program in transferPrograms" :key="program.id" :value="program.id">{{ program.code }} v{{ program.version }} · {{ program.class_label }}</option>
-          </select>
-          <label class="form-label" for="transfer-group">Groupe (facultatif)</label>
-          <select id="transfer-group" v-model="transferForm.groupId" class="form-select mb-2">
-            <option value="">Aucun groupe</option>
-            <option v-for="group in transferGroups" :key="group.id" :value="group.id">{{ group.code }} · {{ group.label }}</option>
-          </select>
-          <label class="form-label" for="transfer-date">Date d’effet</label>
-          <input id="transfer-date" v-model="transferForm.effectiveOn" class="form-control mb-2" type="date" required />
-          <label class="form-label" for="transfer-reason">Motif obligatoire</label>
-          <textarea id="transfer-reason" v-model="transferForm.reason" class="form-control mb-3" maxlength="1000" required />
-          <div class="d-flex justify-content-end gap-2">
-            <button class="btn btn-light" type="button" @click="transferTarget = null">Annuler</button>
-            <button class="btn btn-primary" type="submit" :disabled="saving || !transferPrograms.length">Enregistrer le transfert</button>
+    <div v-if="detailTarget" class="dialog-backdrop" @click.self="closeStudentDetail">
+      <section class="edit-dialog" role="dialog" aria-modal="true" aria-labelledby="enrollment-detail-title" style="max-width: 720px; width: 100%">
+        <div class="d-flex justify-content-between align-items-start mb-3">
+          <div>
+            <p class="small text-muted mb-1">FICHE DE CONSULTATION ÉTUDIANT</p>
+            <h2 id="enrollment-detail-title" class="h5 mb-0">{{ detailTarget.nom }} {{ detailTarget.prenoms }}</h2>
           </div>
-        </form>
+          <button class="btn btn-sm btn-light" type="button" aria-label="Fermer" @click="closeStudentDetail">
+            <i class="fas fa-times" aria-hidden="true" />
+          </button>
+        </div>
+
+        <p v-if="loadingDetail" class="small text-muted" role="status">Chargement de la fiche…</p>
+        <p v-else-if="detailError" class="alert alert-danger py-2 small" role="alert">{{ detailError }}</p>
+
+        <dl class="row small mb-3">
+          <dt class="col-4 text-muted">Matricule</dt><dd class="col-8">{{ detailTarget.matricule }}</dd>
+          <dt class="col-4 text-muted">Année / Promotion</dt><dd class="col-8">{{ detailTarget.academic_year }} · {{ detailTarget.promotion_label }}</dd>
+          <dt class="col-4 text-muted">Classe / Groupe</dt><dd class="col-8">{{ detailTarget.class_code }} · {{ detailTarget.group_code ?? 'Sans groupe' }}</dd>
+          <dt class="col-4 text-muted">Programme</dt><dd class="col-8">{{ detailTarget.program_code }} v{{ detailTarget.program_version }}</dd>
+          <dt class="col-4 text-muted">Statut inscription</dt><dd class="col-8">{{ detailTarget.status }}</dd>
+        </dl>
+
+        <template v-if="studentDetail">
+          <h3 class="h6 mb-2">Historique des inscriptions dans le département ({{ studentDetail.enrollments.length }})</h3>
+          <ul class="list-group list-group-flush small mb-3">
+            <li v-for="hist in studentDetail.enrollments" :key="hist.enrollment_id" class="list-group-item px-0">
+              <strong>{{ hist.academic_year }}</strong> — {{ hist.class_code }} ({{ hist.program_code }} v{{ hist.program_version }})
+              · {{ hist.status }} · réf. {{ hist.reference }}
+            </li>
+          </ul>
+
+          <h3 class="h6 mb-2">Inscriptions pédagogiques aux UE/EC ({{ studentDetail.courseEnrollments.length }})</h3>
+          <div v-if="studentDetail.courseEnrollments.length" class="table-responsive" style="max-height: 220px">
+            <table class="table table-sm small mb-0">
+              <thead>
+                <tr>
+                  <th>Année</th>
+                  <th>UE</th>
+                  <th>EC</th>
+                  <th>Origine</th>
+                  <th>Statut</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="ec in studentDetail.courseEnrollments" :key="ec.id">
+                  <td>{{ ec.academic_year }}</td>
+                  <td>{{ ec.ue_code }}</td>
+                  <td>{{ ec.ec_code }} · {{ ec.ec_label }}</td>
+                  <td>{{ ec.origin }}</td>
+                  <td>{{ ec.status }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-else class="small text-muted mb-0">Aucune inscription pédagogique aux EC enregistrée.</p>
+        </template>
+
+        <div class="d-flex justify-content-end mt-3">
+          <button class="btn btn-primary btn-sm" type="button" @click="closeStudentDetail">Fermer</button>
+        </div>
       </section>
     </div>
   </section>

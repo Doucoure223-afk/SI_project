@@ -1,15 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import eniLogo from '../assets/eni-abt-logo.png'
 import courInterieure from '../assets/campus/cour-interieure-campus.jpg'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
+import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
+import PortalMismatchBanner from '../components/ui/PortalMismatchBanner.vue'
 import DepartmentWorkflowHub from '../components/DepartmentWorkflowHub.vue'
 import DepartmentEnrollmentHub from '../components/DepartmentEnrollmentHub.vue'
+import { formatDateFr } from '../utils/formatters'
+import { resolvePortalMismatch, type PortalMismatchInfo } from '../utils/portalAuth'
 import {
+  authApi,
   clearApiCredentials,
   departmentApi,
-  setApiCredentials,
+  setPortalCredentials,
   type Department,
   type DepartmentOverview,
   type DepartmentProgram,
@@ -35,8 +40,18 @@ const loadingWorkspace = ref(false)
 const authenticated = ref(false)
 const activeWorkflowModule = ref<DepartmentWorkflowModule | null>(null)
 const activeSidebarItem = ref<'dashboard' | 'assignments' | 'enrollment' | DepartmentWorkflowModule>('dashboard')
+watch([activeSidebarItem, activeWorkflowModule], () => {
+  error.value = ''
+  assignmentError.value = ''
+})
 const error = ref('')
+const portalMismatch = ref<PortalMismatchInfo | null>(null)
+const assignmentError = ref('')
 const lastUpdated = ref<Date | null>(null)
+const pilotageHeadcounts = ref<Awaited<ReturnType<typeof departmentApi.pilotageHeadcounts>> | null>(null)
+const pilotageStudents = ref<Awaited<ReturnType<typeof departmentApi.pilotageStudents>> | null>(null)
+const pilotageProgression = ref<Awaited<ReturnType<typeof departmentApi.pilotageGradeProgression>> | null>(null)
+const studentFilters = ref({ filiereId: '', classeId: '', statut: '', q: '', page: 0 })
 const saving = ref(false)
 const programmeDialogOpen = ref(false)
 const assignmentDialogOpen = ref(false)
@@ -84,14 +99,39 @@ async function loadDepartments() {
   }
 }
 
+async function loadPilotage() {
+  if (typeof departmentApi.pilotageHeadcounts !== 'function') return
+  const [hc, st, gp] = await Promise.all([
+    departmentApi.pilotageHeadcounts(selectedDepartment.value, {
+      filiereId: studentFilters.value.filiereId || undefined,
+      classeId: studentFilters.value.classeId || undefined,
+      statut: studentFilters.value.statut || undefined,
+    }).catch(() => null),
+    departmentApi.pilotageStudents(selectedDepartment.value, {
+      filiereId: studentFilters.value.filiereId || undefined,
+      classeId: studentFilters.value.classeId || undefined,
+      statut: studentFilters.value.statut || undefined,
+      q: studentFilters.value.q || undefined,
+      page: studentFilters.value.page,
+      size: 10,
+    }).catch(() => null),
+    departmentApi.pilotageGradeProgression(selectedDepartment.value, 0, 10).catch(() => null),
+  ])
+  pilotageHeadcounts.value = hc
+  pilotageStudents.value = st
+  pilotageProgression.value = gp
+}
+
 async function connect() {
+  if (loadingWorkspace.value) return
   if (!selectedDepartment.value || !login.value.trim() || !password.value) {
     error.value = 'Choisissez un département et renseignez vos identifiants.'
     return
   }
-  setApiCredentials(login.value.trim(), password.value)
+  setPortalCredentials(login.value.trim(), password.value)
   loadingWorkspace.value = true
   error.value = ''
+  portalMismatch.value = null
   try {
     const [nextOverview, nextProgrammes, nextReferences, nextAssignments] = await Promise.all([
       departmentApi.overview(selectedDepartment.value),
@@ -103,13 +143,36 @@ async function connect() {
     programmes.value = nextProgrammes
     references.value = nextReferences
     assignments.value = nextAssignments
+    await loadPilotage()
     lastUpdated.value = new Date()
     authenticated.value = true
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'Accès refusé ou service indisponible.'
-    overview.value = null
-    programmes.value = []
-    authenticated.value = false
+    let message = reason instanceof Error ? reason.message : 'Accès refusé ou service indisponible.'
+    const mismatch = await resolvePortalMismatch('department', message)
+    if (mismatch) {
+      portalMismatch.value = mismatch
+      overview.value = null
+      programmes.value = []
+      authenticated.value = false
+    } else {
+      if (message.includes('droits nécessaires') && typeof authApi?.me === 'function') {
+        const me = await authApi.me().catch(() => null)
+        if (me?.departments?.length) {
+          const allowed = me.departments.map((d) => `${d.libelle} (${d.code})`).join(', ')
+          message = `Ce compte ne dispose pas des droits nécessaires pour ce département. Départements autorisés : ${allowed}.`
+        } else if (me) {
+          message = 'Ce compte est authentifié mais ne possède aucun mandat départemental actif.'
+        } else {
+          clearApiCredentials()
+        }
+      } else {
+        clearApiCredentials()
+      }
+      error.value = message
+      overview.value = null
+      programmes.value = []
+      authenticated.value = false
+    }
   } finally {
     loadingWorkspace.value = false
   }
@@ -129,8 +192,10 @@ async function changeDepartment() {
 function disconnect() {
   clearApiCredentials()
   authenticated.value = false
+  portalMismatch.value = null
   login.value = ''
   password.value = ''
+  error.value = ''
   overview.value = null
   programmes.value = []
   references.value = null
@@ -155,6 +220,7 @@ async function refreshWorkspace() {
     programmes.value = nextProgrammes
     references.value = nextReferences
     assignments.value = nextAssignments
+    await loadPilotage()
     lastUpdated.value = new Date()
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : 'Actualisation impossible.'
@@ -207,16 +273,28 @@ async function saveProgramme() {
   }
 }
 
+function openAssignmentDialog() {
+  assignmentError.value = ''
+  assignmentForm.value = {
+    teacherId: references.value?.teachers[0]?.id ?? '',
+    courseUnitId: references.value?.courseUnits[0]?.id ?? '',
+    duty: 'LECTURER',
+    validFrom: new Date().toISOString().slice(0, 10),
+    validUntil: null,
+  }
+  assignmentDialogOpen.value = true
+}
+
 async function saveAssignment() {
   if (!selectedDepartment.value) return
   saving.value = true
-  error.value = ''
+  assignmentError.value = ''
   try {
     await departmentApi.createAssignment(selectedDepartment.value, assignmentForm.value)
     assignmentDialogOpen.value = false
     await refreshWorkspace()
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'Création de l’affectation impossible.'
+    assignmentError.value = reason instanceof Error ? reason.message : 'Création de l’affectation impossible.'
   } finally {
     saving.value = false
   }
@@ -333,7 +411,9 @@ onMounted(loadDepartments)
             </h1>
             <div class="card-body">
               <p class="text-muted small">Connectez-vous pour accéder à l’espace départemental.</p>
-              <p v-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
+              <PortalMismatchBanner v-if="portalMismatch" :mismatch="portalMismatch" @reset="disconnect" />
+              <p v-else-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
+              <p v-else-if="assignmentError" class="alert alert-danger py-2 small" role="alert">{{ assignmentError }}</p>
               <p v-else-if="loadingDepartments" class="alert alert-light py-2 small" role="status">
                 Chargement des départements…
               </p>
@@ -389,9 +469,7 @@ onMounted(loadDepartments)
                 Vous êtes étudiant ?
                 <RouterLink to="/etudiant/demandes">Accéder à la connexion étudiant</RouterLink>
               </p>
-              <p class="small text-center mt-2 mb-0">
-                <RouterLink to="/enseignant">Accéder à la connexion enseignant</RouterLink>
-              </p>
+              <PortalSwitcher />
             </div>
           </div>
         </div>
@@ -566,6 +644,116 @@ onMounted(loadDepartments)
         </div>
       </div>
 
+      <div v-if="pilotageHeadcounts || pilotageStudents || pilotageProgression" class="row g-3 mb-3">
+        <div class="col-12">
+          <div class="sky-panel">
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+              <div>
+                <div class="table-title mb-1">Pilotage des effectifs et étudiants</div>
+                <p class="small text-muted mb-0">
+                  Effectifs actifs : <strong>{{ pilotageHeadcounts?.totalActifs ?? 0 }}</strong> ·
+                  Dossiers en attente (brouillon) : <strong>{{ pilotageHeadcounts?.dossiersIncomplets ?? 0 }}</strong>
+                </p>
+              </div>
+              <div class="d-flex flex-wrap gap-2">
+                <select v-model="studentFilters.filiereId" class="form-select form-select-sm" style="width: auto" aria-label="Filtrer par filière" @change="studentFilters.page = 0; loadPilotage()">
+                  <option value="">Toutes filières</option>
+                  <option v-for="f in references?.filieres ?? []" :key="f.id" :value="f.id">{{ f.label }}</option>
+                </select>
+                <select v-model="studentFilters.classeId" class="form-select form-select-sm" style="width: auto" aria-label="Filtrer par classe" @change="studentFilters.page = 0; loadPilotage()">
+                  <option value="">Toutes classes</option>
+                  <option v-for="c in references?.classes ?? []" :key="c.id" :value="c.id">{{ c.code }} · {{ c.label }}</option>
+                </select>
+                <select v-model="studentFilters.statut" class="form-select form-select-sm" style="width: auto" aria-label="Filtrer par statut" @change="studentFilters.page = 0; loadPilotage()">
+                  <option value="">Tous statuts</option>
+                  <option value="VALIDEE">Validée</option>
+                  <option value="BROUILLON">Brouillon</option>
+                  <option value="TRANSFEREE">Transférée</option>
+                </select>
+                <input
+                  v-model="studentFilters.q"
+                  type="search"
+                  class="form-control form-control-sm"
+                  style="width: 190px"
+                  placeholder="Matricule ou nom…"
+                  aria-label="Rechercher un étudiant"
+                  @input="studentFilters.page = 0; loadPilotage()"
+                />
+              </div>
+            </div>
+
+            <div v-if="pilotageHeadcounts?.parClasse.length" class="d-flex flex-wrap gap-2 mb-3">
+              <button
+                v-for="cl in pilotageHeadcounts.parClasse"
+                :key="cl.id"
+                type="button"
+                class="btn btn-sm btn-outline-secondary"
+                @click="studentFilters.classeId = cl.id; studentFilters.page = 0; loadPilotage()"
+              >
+                {{ cl.code }} : <strong>{{ cl.total }}</strong>
+              </button>
+            </div>
+
+            <div v-if="pilotageStudents?.items.length" class="table-responsive">
+              <table class="sky-table table table-sm align-middle mb-2">
+                <thead><tr><th>Matricule</th><th>Étudiant</th><th>Année</th><th>Filière</th><th>Classe</th><th>Groupe</th><th>Statut</th></tr></thead>
+                <tbody>
+                  <tr v-for="st in pilotageStudents.items" :key="st.inscription_id">
+                    <td class="eni-ref-code">{{ st.matricule }}</td>
+                    <td>{{ st.nom }} {{ st.prenoms }}</td>
+                    <td>{{ st.annee }}</td>
+                    <td>{{ st.filiere }}<span v-if="st.parcours"> · {{ st.parcours }}</span></td>
+                    <td>{{ st.classe_code }}</td>
+                    <td>{{ st.groupe_code ?? '—' }}</td>
+                    <td><StatusBadge :status="st.statut_inscription" /></td>
+                  </tr>
+                </tbody>
+              </table>
+              <div class="d-flex justify-content-between align-items-center small text-muted">
+                <span>{{ pilotageStudents.total }} inscription(s)</span>
+                <div class="d-flex gap-1">
+                  <button class="btn btn-sm btn-outline-secondary" type="button" :disabled="studentFilters.page === 0" @click="studentFilters.page--; loadPilotage()">Précédent</button>
+                  <button class="btn btn-sm btn-outline-secondary" type="button" :disabled="(studentFilters.page + 1) * 10 >= pilotageStudents.total" @click="studentFilters.page++; loadPilotage()">Suivant</button>
+                </div>
+              </div>
+            </div>
+            <p v-else class="text-muted small mb-0">Aucune inscription ne correspond aux filtres sélectionnés.</p>
+          </div>
+        </div>
+
+        <div v-if="pilotageProgression" class="col-12">
+          <div class="sky-panel">
+            <div class="table-title mb-2">Progression de saisie des notes</div>
+            <div v-if="pilotageProgression.items.length" class="table-responsive">
+              <table class="sky-table table table-sm align-middle mb-0">
+                <thead><tr><th>EC</th><th>Évaluation</th><th>Enseignant</th><th>Reçues / Attendues</th><th>Abs. justifiées</th><th>Soumission</th></tr></thead>
+                <tbody>
+                  <tr v-for="ev in pilotageProgression.items" :key="ev.evaluation_id">
+                    <td>{{ ev.code_ec }} · {{ ev.programme_code }}</td>
+                    <td>{{ ev.evaluation_libelle }}</td>
+                    <td>{{ ev.enseignant }}</td>
+                    <td>
+                      <div class="d-flex align-items-center gap-2">
+                        <span>{{ ev.recus }} / {{ ev.attendus }}</span>
+                        <div class="eni-progress-track" style="min-width: 72px; max-width: 110px">
+                          <div
+                            class="eni-progress-fill"
+                            :style="{ width: `${ev.attendus ? Math.min(100, Math.round((ev.recus / ev.attendus) * 100)) : 0}%` }"
+                          />
+                        </div>
+                      </div>
+                    </td>
+                    <td>{{ ev.absences_justifiees }}</td>
+                    <td><StatusBadge :status="ev.statut_soumission" /></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p v-else class="text-muted small mb-0">Aucune évaluation enregistrée pour ce département.</p>
+          </div>
+        </div>
+      </div>
+
       </template>
 
       <section v-else-if="activeSidebarItem === 'assignments'" id="affectations" class="sky-panel mb-3">
@@ -578,7 +766,7 @@ onMounted(loadDepartments)
             class="btn btn-primary btn-sm"
             type="button"
             :disabled="!references?.teachers.length || !references?.courseUnits.length"
-            @click="assignmentDialogOpen = true"
+            @click="openAssignmentDialog"
           >
             <i class="fas fa-plus" /> Affecter à un cours
           </button>
@@ -606,8 +794,8 @@ onMounted(loadDepartments)
                   <div class="small text-muted">{{ assignment.course_label }}</div>
                 </td>
                 <td>{{ assignment.duty }}</td>
-                <td>{{ assignment.valid_from }}</td>
-                <td>{{ assignment.valid_until || 'Sans échéance' }}</td>
+                <td>{{ formatDateFr(assignment.valid_from) }}</td>
+                <td>{{ assignment.valid_until ? formatDateFr(assignment.valid_until) : 'Sans échéance' }}</td>
                 <td>
                   <span class="status-badge" :class="{ 'status-active': assignment.status === 'ACTIVE' }">
                     {{ assignment.status }}
@@ -641,7 +829,7 @@ onMounted(loadDepartments)
             <i class="fas fa-times" />
           </button>
         </div>
-        <p v-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
+        <p v-if="assignmentError" class="alert alert-danger py-2 small" role="alert">{{ assignmentError }}</p>
         <form class="dialog-form" @submit.prevent="saveProgramme">
           <label>Code du programme
             <input v-model="programmeForm.code" class="form-control" maxlength="40" required placeholder="Ex. LIC-INF-L2" />
@@ -700,7 +888,7 @@ onMounted(loadDepartments)
             <i class="fas fa-times" />
           </button>
         </div>
-        <p v-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
+        <p v-if="assignmentError" class="alert alert-danger py-2 small" role="alert">{{ assignmentError }}</p>
         <form class="dialog-form" @submit.prevent="saveAssignment">
           <label>Enseignant
             <select v-model="assignmentForm.teacherId" class="form-select" required>
