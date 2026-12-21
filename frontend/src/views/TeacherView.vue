@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { askConfirmation } from '../utils/feedback'
 import eniLogo from '../assets/eni-abt-logo.png'
 import activiteCampus from '../assets/campus/activite-nettoyage-campus.jpg'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
+import PortalMismatchBanner from '../components/ui/PortalMismatchBanner.vue'
 import { formatDateFr, formatTimeShort } from '../utils/formatters'
+import { resolvePortalMismatch, type PortalMismatchInfo } from '../utils/portalAuth'
 import {
   clearApiCredentials,
-  setApiCredentials,
+  restorePortalCredentials,
+  setPortalCredentials,
   teacherPortalApi,
   type TeacherCourse,
   type TeacherEvaluation,
@@ -30,6 +34,7 @@ const authenticated = ref(false)
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
+const portalMismatch = ref<PortalMismatchInfo | null>(null)
 const notice = ref('')
 const profile = ref<TeacherProfile | null>(null)
 const courses = ref<TeacherCourse[]>([])
@@ -44,7 +49,12 @@ const importPreview = ref<Awaited<ReturnType<typeof teacherPortalApi.previewImpo
 const selectedEvaluationId = ref('')
 const gradeRows = ref<TeacherGradeRow[]>([])
 const gradeDrafts = reactive<Record<string, GradeDraft>>({})
-const view = ref<'cours' | 'planning' | 'notes'>('cours')
+const view = ref<'cours' | 'planning' | 'notes' | 'notifications'>('cours')
+const notifications = ref<Awaited<ReturnType<typeof teacherPortalApi.notifications>>>([])
+watch(view, () => {
+  error.value = ''
+  notice.value = ''
+})
 
 const selectedEvaluation = computed(() =>
   evaluations.value.find((evaluation) => evaluation.id === selectedEvaluationId.value) ?? null,
@@ -63,13 +73,14 @@ async function loadWorkspace() {
   loading.value = true
   error.value = ''
   try {
-    const [nextProfile, nextCourses, nextEvaluations, nextSchedule, nextSubmissions, nextAuthorizations] = await Promise.all([
+    const [nextProfile, nextCourses, nextEvaluations, nextSchedule, nextSubmissions, nextAuthorizations, nextNotifications] = await Promise.all([
       teacherPortalApi.profile(),
       teacherPortalApi.courses(),
       teacherPortalApi.evaluations(),
       teacherPortalApi.schedule(),
       teacherPortalApi.submissions(),
       typeof teacherPortalApi.authorizations === 'function' ? teacherPortalApi.authorizations().catch(() => []) : Promise.resolve([]),
+      typeof teacherPortalApi.notifications === 'function' ? teacherPortalApi.notifications().catch(() => []) : Promise.resolve([]),
     ])
     profile.value = nextProfile
     courses.value = nextCourses
@@ -77,21 +88,37 @@ async function loadWorkspace() {
     schedule.value = nextSchedule
     submissions.value = nextSubmissions
     authorizations.value = nextAuthorizations
+    notifications.value = Array.isArray(nextNotifications) ? nextNotifications : []
     authenticated.value = true
   } catch (reason) {
     authenticated.value = false
     profile.value = null
-    error.value = reason instanceof Error ? reason.message : 'Accès enseignant indisponible.'
-    clearApiCredentials()
+    const reasonMessage = reason instanceof Error ? reason.message : 'Accès enseignant indisponible.'
+    const mismatch = await resolvePortalMismatch('teacher', reasonMessage)
+    if (mismatch) {
+      portalMismatch.value = mismatch
+    } else {
+      error.value = reasonMessage
+      clearApiCredentials()
+    }
   } finally {
     loading.value = false
   }
 }
 
 async function connect() {
-  setApiCredentials(login.value.trim(), password.value)
+  if (loading.value) return
+  portalMismatch.value = null
+  setPortalCredentials(login.value.trim(), password.value)
   await loadWorkspace()
 }
+
+onMounted(async () => {
+  const restoredLogin = restorePortalCredentials()
+  if (!restoredLogin) return
+  login.value = restoredLogin
+  await loadWorkspace()
+})
 
 async function openCourseRoster(course: TeacherCourse) {
   selectedRosterCourse.value = course
@@ -195,7 +222,46 @@ function gradeDraft(row: TeacherGradeRow): GradeDraft {
   }
 }
 
+function scoreErrorForRow(row: TeacherGradeRow): string | null {
+  const draft = gradeDraft(row)
+  if (draft.absenceStatus !== 'AUCUNE') return null
+  if (draft.score === null || String(draft.score) === '') return null
+  if (!Number.isFinite(draft.score) || draft.score < 0 || draft.score > 20) {
+    return 'La note doit être comprise entre 0 et 20.'
+  }
+  const rounded = Math.round(draft.score * 100) / 100
+  if (Math.abs(draft.score - rounded) > 1e-6) {
+    return 'Au plus 2 décimales autorisées.'
+  }
+  return null
+}
+
+function downloadImportErrorsCsv() {
+  if (!importPreview.value?.blockingErrors.length) return
+  const lines = ['Ligne;Erreur', ...importPreview.value.blockingErrors.map((e) => `${e.line};"${String(e.message).replace(/"/g, '""')}"`)]
+  const blob = new Blob([`\uFEFF${lines.join('\n')}`], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `rapport-erreurs-import-${selectedEvaluationId.value.slice(0, 8)}.csv`
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+function cancelCsvPreview() {
+  importPreview.value = null
+  importFile.value = null
+}
+
 async function saveGrades() {
+  const invalidRows = gradeRows.value
+    .map((row) => ({ row, err: scoreErrorForRow(row) }))
+    .filter((entry) => entry.err !== null)
+  if (invalidRows.length) {
+    const first = invalidRows[0]!
+    error.value = `Note invalide pour ${first.row.matricule} (${first.row.nom} ${first.row.prenoms}) : ${first.err}`
+    return false
+  }
   const grades = preparedGrades()
   if (!grades.length) {
     error.value = 'Saisissez au moins une note ou déclarez une absence.'
@@ -223,9 +289,13 @@ async function submitGrades() {
     const draft = gradeDrafts[row.inscription_ec_id]
     return draft && (draft.score !== null || draft.absenceStatus !== 'AUCUNE')
   }).length
-  if (typeof window !== 'undefined' && !window.confirm(
-    `Confirmer la soumission de ${filledCount} ligne(s) renseignée(s) sur ${gradeRows.value.length} au chef de département ?`,
-  )) {
+  const confirmed = await askConfirmation({
+    title: 'Soumettre les notes',
+    message: `Confirmer la soumission de ${filledCount} ligne(s) renseignée(s) sur ${gradeRows.value.length} au chef de département ?`,
+    confirmLabel: 'Soumettre',
+    tone: 'primary',
+  })
+  if (!confirmed) {
     return
   }
   saving.value = true
@@ -245,9 +315,29 @@ function formatDateTime(value: string) {
   return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
 }
 
+async function markTeacherNotificationRead(id: string) {
+  try {
+    await teacherPortalApi.markNotificationRead(id)
+    notifications.value = await teacherPortalApi.notifications()
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Mise à jour impossible.'
+  }
+}
+
+async function markAllTeacherNotificationsRead() {
+  try {
+    await teacherPortalApi.markAllNotificationsRead()
+    notifications.value = await teacherPortalApi.notifications()
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Mise à jour impossible.'
+  }
+}
+
 function disconnect() {
   clearApiCredentials()
   authenticated.value = false
+  portalMismatch.value = null
+  login.value = ''
   password.value = ''
   profile.value = null
   courses.value = []
@@ -284,6 +374,14 @@ function disconnect() {
       <li :class="{ active: view === 'notes' }">
         <a href="#teacher-grades" @click.prevent="view = 'notes'; closeSidebar()">Notes et soumissions</a>
       </li>
+      <li :class="{ active: view === 'notifications' }">
+        <a href="#teacher-notifications" @click.prevent="view = 'notifications'; closeSidebar()">
+          Notifications
+          <span v-if="notifications.some((n) => n.statut !== 'LUE')" class="ms-1">
+            ({{ notifications.filter((n) => n.statut !== 'LUE').length }})
+          </span>
+        </a>
+      </li>
       <li><RouterLink to="/">Espace départemental</RouterLink></li>
     </template>
     <nav v-if="authenticated" aria-label="Fil d’Ariane">
@@ -317,7 +415,8 @@ function disconnect() {
             <h1 class="form-title"><i class="fas fa-chalkboard-teacher me-2" aria-hidden="true" />Connexion — Espace enseignant</h1>
             <div class="card-body">
               <p class="text-muted small">Connectez-vous avec le compte lié à votre fiche enseignant.</p>
-              <p v-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
+              <PortalMismatchBanner v-if="portalMismatch" :mismatch="portalMismatch" @reset="disconnect" />
+              <p v-else-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
               <form @submit.prevent="connect">
                 <div class="mb-3">
                   <label class="form-label" for="teacher-login">Identifiant</label>
@@ -470,11 +569,24 @@ function disconnect() {
             </label>
           </div>
           <div v-if="importPreview" class="mb-3 p-3 border rounded">
-            <div class="d-flex justify-content-between align-items-center mb-2">
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
               <strong>Aperçu de l’import ({{ importPreview.validCount }} note(s) valide(s))</strong>
-              <button class="btn btn-sm btn-primary" type="button" :disabled="saving || importPreview.blockingErrors.length > 0 || importPreview.validCount === 0" @click="confirmCsvImport">
-                Confirmer l’import (brouillon)
-              </button>
+              <div class="d-flex gap-2">
+                <button
+                  v-if="importPreview.blockingErrors.length"
+                  class="btn btn-sm btn-outline-danger"
+                  type="button"
+                  @click="downloadImportErrorsCsv"
+                >
+                  Télécharger le rapport d’erreurs
+                </button>
+                <button class="btn btn-sm btn-outline-secondary" type="button" @click="cancelCsvPreview">
+                  Fermer l’aperçu
+                </button>
+                <button class="btn btn-sm btn-primary" type="button" :disabled="saving || importPreview.blockingErrors.length > 0 || importPreview.validCount === 0" @click="confirmCsvImport">
+                  Confirmer l’import (brouillon)
+                </button>
+              </div>
             </div>
             <ul v-if="importPreview.blockingErrors.length" class="text-danger small mb-2">
               <li v-for="(err, idx) in importPreview.blockingErrors" :key="idx">Ligne {{ err.line }} : {{ err.message }}</li>
@@ -493,7 +605,19 @@ function disconnect() {
                 <tr v-for="row in gradeRows" :key="row.inscription_ec_id">
                   <td>{{ row.matricule }} · {{ row.nom }} {{ row.prenoms }}</td>
                   <td>
-                    <input v-model.number="gradeDraft(row).score" class="form-control form-control-sm" type="number" min="0" max="20" step="0.01" :disabled="gradeDraft(row).absenceStatus !== 'AUCUNE'" />
+                    <input
+                      v-model.number="gradeDraft(row).score"
+                      class="form-control form-control-sm"
+                      :class="{ 'is-invalid': Boolean(scoreErrorForRow(row)) }"
+                      type="number"
+                      min="0"
+                      max="20"
+                      step="0.01"
+                      :disabled="gradeDraft(row).absenceStatus !== 'AUCUNE'"
+                    />
+                    <div v-if="scoreErrorForRow(row)" class="invalid-feedback d-block">
+                      {{ scoreErrorForRow(row) }}
+                    </div>
                   </td>
                   <td>
                     <select v-model="gradeDraft(row).absenceStatus" class="form-select form-select-sm" @change="handleAbsenceChange(row)">
@@ -534,6 +658,40 @@ function disconnect() {
             </tbody>
           </table>
         </div>
+      </section>
+
+      <section v-if="view === 'notifications'" id="teacher-notifications" class="sky-panel">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+          <h2 class="h5 mb-0">Notifications enseignant</h2>
+          <button
+            v-if="notifications.some((n) => n.statut !== 'LUE')"
+            type="button"
+            class="btn btn-sm btn-outline-primary"
+            @click="markAllTeacherNotificationsRead"
+          >
+            Tout marquer comme lu
+          </button>
+        </div>
+        <article
+          v-for="item in notifications"
+          :key="item.id"
+          class="d-flex justify-content-between align-items-start gap-3 py-3 border-bottom"
+        >
+          <div>
+            <strong>{{ item.titre }}</strong>
+            <p class="small mb-1">{{ item.message }}</p>
+            <div class="small text-muted">{{ formatDateTime(item.date_creation) }} · {{ item.statut === 'LUE' ? 'Lue' : 'Non lue' }}</div>
+          </div>
+          <button
+            v-if="item.statut !== 'LUE'"
+            type="button"
+            class="btn btn-sm btn-outline-primary flex-shrink-0"
+            @click="markTeacherNotificationRead(item.id)"
+          >
+            Marquer comme lue
+          </button>
+        </article>
+        <p v-if="!notifications.length" class="text-muted mb-0">Aucune notification pour le moment.</p>
       </section>
     </template>
   </SkyLearnLayout>

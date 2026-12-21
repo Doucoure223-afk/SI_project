@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import DepartmentView from '../views/DepartmentView.vue'
+import { clearAllFeedback } from '../utils/feedback'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -43,6 +44,10 @@ const router = createRouter({
       component: () => import('../views/TeacherView.vue'),
     },
   ],
+})
+
+router.afterEach(() => {
+  clearAllFeedback()
 })
 
 export default router

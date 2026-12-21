@@ -107,6 +107,21 @@ export const teacherPortalApi = {
       { method: 'POST' },
     ),
   submissions: () => request<Record<string, unknown>[]>('/enseignants/me/soumissions'),
+  notifications: () =>
+    request<{
+      id: string
+      titre: string
+      message: string
+      objet_type: string | null
+      objet_id: string | null
+      statut: string
+      date_creation: string
+      date_lecture: string | null
+    }[]>('/enseignants/me/notifications'),
+  markNotificationRead: (notificationId: string) =>
+    request<{ id: string; status: string }>(`/enseignants/me/notifications/${notificationId}/lecture`, { method: 'PUT' }),
+  markAllNotificationsRead: () =>
+    request<{ updated: number; status: string }>('/enseignants/me/notifications/lecture-totale', { method: 'PUT' }),
   courseRoster: (ueElementId: string) =>
     request<{
       inscription_ec_id: string
@@ -150,7 +165,7 @@ export const teacherPortalApi = {
       headers: authorization ? { Authorization: authorization } : {},
       body: data,
     })
-    if (!response.ok) throw new Error((await response.text()) || `Prévisualisation impossible (HTTP ${response.status}).`)
+    if (!response.ok) throw new Error(extractErrorMessage(await response.text(), response.status))
     return response.json() as Promise<{
       validCount: number
       blockingErrors: { line: number; message: string }[]
@@ -166,7 +181,7 @@ export const teacherPortalApi = {
       headers: authorization ? { Authorization: authorization } : {},
       body: data,
     })
-    if (!response.ok) throw new Error((await response.text()) || `Import impossible (HTTP ${response.status}).`)
+    if (!response.ok) throw new Error(extractErrorMessage(await response.text(), response.status))
     return response.json() as Promise<{ saved: number; status: string }>
   },
 }
@@ -191,16 +206,24 @@ export function setApiCredentials(login: string, password: string) {
   window.sessionStorage.removeItem(studentLoginStorageKey)
 }
 
-export function setStudentPortalCredentials(login: string, password: string) {
+export function setPortalCredentials(login: string, password: string) {
   setApiCredentials(login, password)
   window.sessionStorage.setItem(authorizationStorageKey, authorization)
   window.sessionStorage.setItem(studentLoginStorageKey, login)
 }
 
-export function restoreStudentPortalCredentials(): string | null {
+export function setStudentPortalCredentials(login: string, password: string) {
+  setPortalCredentials(login, password)
+}
+
+export function restorePortalCredentials(): string | null {
   authorization = window.sessionStorage.getItem(authorizationStorageKey) ?? ''
   const login = window.sessionStorage.getItem(studentLoginStorageKey) ?? ''
   return authorization ? login : null
+}
+
+export function restoreStudentPortalCredentials(): string | null {
+  return restorePortalCredentials()
 }
 
 export function clearApiCredentials() {
@@ -407,6 +430,35 @@ export const departmentApi = {
     }>(`/departements/${id}/pilotage/progression-notes?page=${page}&size=${size}`),
   enrollmentReferences: (id: string) => request<EnrollmentReferences>(`/departements/${id}/scolarite/references`),
   studentRecords: (id: string) => request<DepartmentStudentRecord[]>(`/departements/${id}/scolarite/dossiers`),
+  enrollmentStudentDetail: (id: string, studentId: string) =>
+    request<{
+      student: { id: string; matricule: string; nom: string; prenoms: string; email: string | null; statut: string }
+      enrollments: {
+        enrollment_id: string
+        reference: string
+        enrolled_at: string
+        status: string
+        academic_year: string
+        program_code: string
+        program_version: string
+        promotion_code: string
+        promotion_label: string
+        class_code: string
+        class_label: string
+        group_code: string | null
+        group_label: string | null
+      }[]
+      courseEnrollments: {
+        id: string
+        origin: string
+        status: string
+        academic_year: string
+        ue_code: string
+        ue_label: string
+        ec_code: string
+        ec_label: string
+      }[]
+    }>(`/departements/${id}/scolarite/dossiers/${studentId}`),
   enrollments: (id: string) => request<DepartmentEnrollment[]>(`/departements/${id}/scolarite/inscriptions`),
   createEnrollment: (id: string, input: {
     studentId?: string
@@ -471,6 +523,7 @@ export type GradeCampaign = {
   date_ouverture: string
   date_fermeture: string
   statut: string
+  created_by?: string | null
   submissions: number
   evaluations: number
 }
@@ -530,6 +583,7 @@ export type TeacherCorrectionAuthorization = {
   teacher_code: string
   teacher_last_name: string
   teacher_first_names: string
+  author_login?: string | null
   status: string
 }
 export type PlanningReferences = {
@@ -723,9 +777,11 @@ export const departmentWorkflowApi = {
   references: (id: string) => request<WorkflowReferences>(`/departements/${id}/workflows/references`),
   campaigns: (id: string) => request<GradeCampaign[]>(`/departements/${id}/campagnes`),
   createCampaign: (id: string, input: { label: string; academicYearId: string; opensAt: string; closesAt: string }) =>
-    request<{ id: string; status: string }>(`/departements/${id}/campagnes`, { method: 'POST', body: JSON.stringify(input) }),
+    request<{ id: string; label?: string; status: string }>(`/departements/${id}/campagnes`, { method: 'POST', body: JSON.stringify(input) }),
+  updateCampaign: (id: string, campaignId: string, input: { label: string; academicYearId: string; opensAt: string; closesAt: string }) =>
+    request<{ id: string; label: string; status: string }>(`/departements/${id}/campagnes/${campaignId}`, { method: 'PUT', body: JSON.stringify(input) }),
   changeCampaignStatus: (id: string, campaignId: string, status: string) =>
-    request<{ id: string; status: string }>(`/departements/${id}/campagnes/${campaignId}/statut`, { method: 'PUT', body: JSON.stringify({ status }) }),
+    request<{ id: string; label?: string; status: string }>(`/departements/${id}/campagnes/${campaignId}/statut`, { method: 'PUT', body: JSON.stringify({ status }) }),
   evaluations: (id: string) => request<DepartmentEvaluation[]>(`/departements/${id}/evaluations`),
   createEvaluation: (id: string, input: { assignmentId: string; typeId: string; title: string; date: string; scale: number; session: string }) =>
     request<{ id: string; status: string }>(`/departements/${id}/evaluations`, { method: 'POST', body: JSON.stringify(input) }),
@@ -737,7 +793,7 @@ export const departmentWorkflowApi = {
       headers: authorization ? { Authorization: authorization } : {},
       body: data,
     })
-    if (!response.ok) throw new Error((await response.text()) || 'Import des notes impossible.')
+    if (!response.ok) throw new Error(extractErrorMessage(await response.text(), response.status))
     return response.json() as Promise<{ importId: string; status: string; validLines: number; rejectedLines: number }>
   },
   submissions: (id: string) => request<GradeSubmission[]>(`/departements/${id}/soumissions`),
@@ -931,13 +987,35 @@ async function downloadRequestAttachment(path: string, fileName: string) {
   URL.revokeObjectURL(url)
 }
 
+function extractErrorMessage(raw: string, status: number): string {
+  const trimmed = raw.trim()
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { message?: unknown; error?: unknown }
+      if (typeof parsed.message === 'string' && parsed.message.trim()) return parsed.message
+      if (typeof parsed.error === 'string' && parsed.error.trim()) return parsed.error
+    } catch {
+      // Fallback to raw text
+    }
+  }
+  if (status === 401) return 'Identifiant ou mot de passe incorrect.'
+  if (status === 403 && !trimmed) return 'Ce compte ne dispose pas des droits nécessaires.'
+  return trimmed || `La requête a échoué (HTTP ${status}).`
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${apiUrl}${path}`, { headers: { 'Content-Type': 'application/json', ...(authorization ? { Authorization: authorization } : {}) }, ...init })
+  let response: Response
+  try {
+    response = await fetch(`${apiUrl}${path}`, {
+      headers: { 'Content-Type': 'application/json', ...(authorization ? { Authorization: authorization } : {}) },
+      ...init,
+    })
+  } catch {
+    throw new Error('Service momentanément indisponible. Vérifiez la connexion au serveur.')
+  }
   if (!response.ok) {
     const detail = await response.text()
-    if (response.status === 401) throw new Error('Identifiant ou mot de passe incorrect.')
-    if (response.status === 403 && !detail) throw new Error('Ce compte ne dispose pas des droits nécessaires.')
-    throw new Error(detail || `La requête a échoué (HTTP ${response.status}).`)
+    throw new Error(extractErrorMessage(detail, response.status))
   }
   return response.status === 204 ? (undefined as T) : (response.json() as Promise<T>)
 }
@@ -995,6 +1073,98 @@ export const administrationApi = {
     method: 'POST',
     body: JSON.stringify(payload),
   }),
+  listStudentRecords: (q = '') =>
+    request<{
+      id: string
+      matricule: string
+      nom: string
+      prenoms: string
+      date_naissance: string | null
+      email: string | null
+      telephone: string | null
+      statut: string
+      account_id: string | null
+      account_login: string | null
+      account_statut: string | null
+    }[]>(`/admin/students${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`),
+  findStudentDuplicates: (params: { matricule?: string; nom?: string; prenoms?: string; email?: string }) => {
+    const search = new URLSearchParams()
+    if (params.matricule) search.set('matricule', params.matricule)
+    if (params.nom) search.set('nom', params.nom)
+    if (params.prenoms) search.set('prenoms', params.prenoms)
+    if (params.email) search.set('email', params.email)
+    return request<{
+      id: string
+      matricule: string
+      nom: string
+      prenoms: string
+      date_naissance: string | null
+      email: string | null
+      statut: string
+      account_login: string | null
+    }[]>(`/admin/students/duplicates?${search}`)
+  },
+  createStudentRecord: (payload: {
+    matricule?: string
+    nom: string
+    prenoms: string
+    dateNaissance?: string | null
+    email?: string | null
+    telephone?: string | null
+  }) =>
+    request<{ id: string; matricule: string; nom: string; prenoms: string; statut: string }>('/admin/students', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  departmentHeadMandates: () =>
+    request<{
+      mandates: {
+        id: string
+        departement_id: string
+        department_code: string
+        department_label: string
+        utilisateur_id: string
+        login: string
+        teacher_id: string | null
+        teacher_code: string | null
+        nom: string | null
+        prenoms: string | null
+        date_debut: string
+        date_fin: string | null
+        reference_nomination: string | null
+        statut: string
+      }[]
+      eligibleTeachers: {
+        id: string
+        code: string
+        nom: string
+        prenoms: string
+        email: string | null
+        account_id: string | null
+        account_login: string | null
+        account_statut: string | null
+      }[]
+    }>('/admin/department-head-accounts/mandates'),
+  handoverDepartmentHead: (payload: {
+    teacherId: string
+    departmentId: string
+    login?: string
+    email?: string
+    initialPassword?: string
+    validFrom: string
+    validUntil: string | null
+    appointmentReference: string
+  }) =>
+    request<{
+      responsibilityId: string
+      userId: string
+      login: string
+      closedPreviousMandates: number
+      status: string
+    }>('/admin/department-head-accounts/passation', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 }
 
 export const departmentAnnouncementApi = {
@@ -1071,6 +1241,8 @@ export const studentPortalApi = {
   }[]>('/etudiants/me/absences'),
   markNotificationRead: (notificationId: string) =>
     request<{ id: string; status: string }>(`/etudiants/me/notifications/${notificationId}/lecture`, { method: 'PUT' }),
+  markAllNotificationsRead: () =>
+    request<{ updated: number; status: string }>('/etudiants/me/notifications/lecture-totale', { method: 'PUT' }),
   createRequest: (payload: {
     typeId: string
     subject: string

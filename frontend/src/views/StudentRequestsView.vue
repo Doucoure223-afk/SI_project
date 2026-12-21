@@ -3,9 +3,12 @@ import { computed, onMounted, ref } from 'vue'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
+import PortalMismatchBanner from '../components/ui/PortalMismatchBanner.vue'
 import eniLogo from '../assets/eni-abt-logo.png'
 import conferenceCampus from '../assets/campus/conference-eni-abt.jpg'
 import { formatDateFr, shortReference } from '../utils/formatters'
+import { askConfirmation, pushToast } from '../utils/feedback'
+import { resolvePortalMismatch, type PortalMismatchInfo } from '../utils/portalAuth'
 import {
   clearApiCredentials,
   restoreStudentPortalCredentials,
@@ -29,6 +32,7 @@ const connected = ref(false)
 const loading = ref(false)
 const refreshingResults = ref(false)
 const error = ref('')
+const portalMismatch = ref<PortalMismatchInfo | null>(null)
 const message = ref('')
 const requests = ref<StudentRequest[]>([])
 const selectedRequest = ref<StudentRequest | null>(null)
@@ -104,15 +108,23 @@ async function loadPortalData() {
 }
 
 async function connect() {
+  if (loading.value) return
   error.value = ''
+  portalMismatch.value = null
   message.value = ''
   loading.value = true
   setStudentPortalCredentials(login.value.trim(), password.value)
   try {
     await loadPortalData()
   } catch (reason) {
-    clearApiCredentials()
-    error.value = reason instanceof Error ? reason.message : 'Connexion impossible.'
+    const reasonMessage = reason instanceof Error ? reason.message : 'Connexion impossible.'
+    const mismatch = await resolvePortalMismatch('student', reasonMessage)
+    if (mismatch) {
+      portalMismatch.value = mismatch
+    } else {
+      clearApiCredentials()
+      error.value = reasonMessage
+    }
   } finally {
     loading.value = false
   }
@@ -120,6 +132,8 @@ async function connect() {
 
 async function openStudentModule(key: typeof activeModule.value) {
   activeModule.value = key
+  error.value = ''
+  message.value = ''
   if (key === 'scolarite' && !studentProfile.value) {
     try {
       const [profileData, enrollmentsData, absencesData] = await Promise.all([
@@ -151,6 +165,33 @@ onMounted(async () => {
     loading.value = false
   }
 })
+
+const notificationFilter = ref<'ALL' | 'UNREAD'>('ALL')
+const filteredNotifications = computed(() =>
+  notificationFilter.value === 'UNREAD'
+    ? notifications.value.filter((n) => n.statut !== 'LUE')
+    : notifications.value,
+)
+
+async function markAllNotificationsRead() {
+  try {
+    await studentPortalApi.markAllNotificationsRead()
+    notifications.value = await studentPortalApi.notifications()
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Mise à jour impossible.'
+  }
+}
+
+async function openNotificationRequest(notification: PortalNotification) {
+  if (!notification.demande_id) return
+  const target = requests.value.find((r) => r.id === notification.demande_id)
+  if (!target) {
+    error.value = 'Cette demande n’est plus accessible dans votre liste.'
+    return
+  }
+  activeModule.value = 'requests'
+  await openRequestThread(target)
+}
 
 async function markNotificationRead(notification: PortalNotification) {
   error.value = ''
@@ -226,17 +267,34 @@ async function submitGradeAppeal(result: PublishedStudentResult) {
   }
 }
 
+const submittingRequest = ref(false)
+
 async function submitRequest() {
+  if (submittingRequest.value) return
+  const subject = form.value.subject.trim()
+  const confirmed = await askConfirmation({
+    title: 'Confirmer la transmission de la demande',
+    message: `Transmettre votre demande « ${subject} » ? Après envoi, son contenu initial ne sera plus modifiable directement (vous pourrez répondre aux demandes de complément).`,
+    confirmLabel: 'Transmettre la demande',
+    tone: 'primary',
+  })
+  if (!confirmed) return
+  submittingRequest.value = true
   error.value = ''
   message.value = ''
   try {
     const result = await studentPortalApi.createRequest(form.value)
-    message.value = `Demande ${result.reference} transmise.`
+    const refLabel = shortReference(result.reference)
+    const confirmationText = `Demande ${refLabel} (« ${subject} ») transmise au département. Suivez son avancement depuis votre historique.`
+    message.value = confirmationText
+    pushToast({ kind: 'success', title: 'Demande transmise', message: confirmationText })
     form.value.subject = ''
     form.value.description = ''
     requests.value = await studentPortalApi.listRequests()
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : 'Envoi de la demande impossible.'
+  } finally {
+    submittingRequest.value = false
   }
 }
 
@@ -302,7 +360,11 @@ async function downloadRequestFile(attachment: RequestAttachment) {
 function disconnect() {
   clearApiCredentials()
   connected.value = false
+  portalMismatch.value = null
+  login.value = ''
   password.value = ''
+  error.value = ''
+  message.value = ''
   requests.value = []
   selectedRequest.value = null
   requestMessages.value = []
@@ -405,6 +467,7 @@ function statusLabel(status: string) {
             <h1 class="form-title"><i class="fas fa-lock me-2" aria-hidden="true" />Connexion étudiant</h1>
             <div class="card-body">
               <p class="small text-muted">Utilisez les identifiants remis par l’administration.</p>
+              <PortalMismatchBanner v-if="portalMismatch" :mismatch="portalMismatch" @reset="disconnect" />
               <label class="form-label" for="student-login">Identifiant</label>
               <input id="student-login" v-model="login" class="form-control mb-3" autocomplete="username" required />
               <label class="form-label" for="student-password">Mot de passe</label>
@@ -443,8 +506,8 @@ function statusLabel(status: string) {
           <select id="request-year" v-model="form.academicYearId" class="form-select mb-3" required>
             <option v-for="year in academicYears" :key="year.id" :value="year.id">{{ year.label }}</option>
           </select>
-          <button class="btn btn-primary" type="submit" :disabled="!requestTypes.length || !departments.length || !academicYears.length">
-            Envoyer la demande
+          <button class="btn btn-primary" type="submit" :disabled="submittingRequest || !requestTypes.length || !departments.length || !academicYears.length">
+            {{ submittingRequest ? 'Transmission…' : 'Envoyer la demande' }}
           </button>
         </form>
       </div>
@@ -760,15 +823,56 @@ function statusLabel(status: string) {
         </section>
 
         <section v-else-if="activeModule === 'notifications'" class="sky-panel">
-          <h2 class="h5">Notifications du portail</h2>
-          <article v-for="notification in notifications" :key="notification.id" class="d-flex justify-content-between align-items-start gap-3 py-3 border-bottom">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <h2 class="h5 mb-0">Notifications du portail</h2>
+            <div class="d-flex flex-wrap gap-2">
+              <div class="btn-group btn-group-sm" role="group" aria-label="Filtrer les notifications">
+                <button
+                  type="button"
+                  class="btn"
+                  :class="notificationFilter === 'ALL' ? 'btn-primary' : 'btn-outline-secondary'"
+                  @click="notificationFilter = 'ALL'"
+                >
+                  Toutes ({{ notifications.length }})
+                </button>
+                <button
+                  type="button"
+                  class="btn"
+                  :class="notificationFilter === 'UNREAD' ? 'btn-primary' : 'btn-outline-secondary'"
+                  @click="notificationFilter = 'UNREAD'"
+                >
+                  Non lues ({{ notifications.filter((n) => n.statut !== 'LUE').length }})
+                </button>
+              </div>
+              <button
+                v-if="notifications.some((n) => n.statut !== 'LUE')"
+                class="btn btn-sm btn-outline-primary"
+                type="button"
+                @click="markAllNotificationsRead"
+              >
+                Tout marquer comme lu
+              </button>
+            </div>
+          </div>
+          <article v-for="notification in filteredNotifications" :key="notification.id" class="d-flex justify-content-between align-items-start gap-3 py-3 border-bottom">
             <div>
               <strong>{{ notification.titre_annonce ?? notification.contenu }}</strong>
+              <p v-if="notification.titre_annonce" class="small mb-1">{{ notification.contenu }}</p>
               <div class="small text-muted">{{ new Date(notification.date_creation).toLocaleString('fr-FR') }} · {{ notification.statut === 'LUE' ? 'Lue' : 'Non lue' }}</div>
             </div>
-            <button v-if="notification.statut !== 'LUE'" class="btn btn-sm btn-outline-primary" type="button" @click="markNotificationRead(notification)">Marquer comme lue</button>
+            <div class="d-flex gap-2 flex-shrink-0">
+              <button
+                v-if="notification.demande_id"
+                class="btn btn-sm btn-outline-secondary"
+                type="button"
+                @click="openNotificationRequest(notification)"
+              >
+                Ouvrir la demande
+              </button>
+              <button v-if="notification.statut !== 'LUE'" class="btn btn-sm btn-outline-primary" type="button" @click="markNotificationRead(notification)">Marquer comme lue</button>
+            </div>
           </article>
-          <p v-if="!notifications.length" class="text-muted mb-0">Aucune notification.</p>
+          <p v-if="!filteredNotifications.length" class="text-muted mb-0">Aucune notification à afficher.</p>
         </section>
   </SkyLearnLayout>
 </template>

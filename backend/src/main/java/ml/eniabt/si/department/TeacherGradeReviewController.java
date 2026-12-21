@@ -126,6 +126,7 @@ public class TeacherGradeReviewController {
                ev.libelle as evaluation, ec.code_ec as course_code,
                e.matricule_enseignant as teacher_code, e.nom as teacher_last_name,
                e.prenoms as teacher_first_names,
+               u_auth.login as author_login,
                case when ac.date_fermeture is not null then 'FERMEE'
                     when now() >= ac.date_expiration then 'EXPIREE'
                     when now() < ac.date_debut then 'PLANIFIEE'
@@ -133,6 +134,7 @@ public class TeacherGradeReviewController {
         from autorisation_correction_enseignant ac
         join evaluation ev on ev.id = ac.evaluation_id
         join enseignant e on e.id = ac.enseignant_id
+        left join utilisateur u_auth on u_auth.id = ac.autorisateur_id
         join affectation_enseignement ae on ae.id = ev.affectation_id
         join ue_element ue on ue.id = ae.ue_element_id
         join element_constitutif ec on ec.id = ue.ec_id
@@ -160,20 +162,40 @@ public class TeacherGradeReviewController {
     if (!input.expiresAt().isAfter(input.startsAt())) {
       throw badRequest("L’expiration doit être postérieure au début de l’autorisation.");
     }
-    Integer assignment = jdbc.queryForObject("""
-        select count(*) from evaluation ev
+    var assignmentRows = jdbc.queryForList("""
+        select ev.libelle as evaluation, ec.code_ec as course_code,
+               e.nom || ' ' || e.prenoms as teacher_name,
+               u.id as teacher_user_id
+        from evaluation ev
         join affectation_enseignement ae on ae.id = ev.affectation_id
         join enseignant e on e.id = ae.enseignant_id
+        left join utilisateur u on u.enseignant_id = e.id and u.statut = 'ACTIF'
         join ue_element ue on ue.id = ae.ue_element_id
+        join element_constitutif ec on ec.id = ue.ec_id
         join programme_ue pu on pu.id = ue.programme_ue_id
         join programme_pedagogique p on p.id = pu.programme_id
         join filiere f on f.id = p.filiere_id
         where ev.id = ? and e.id = ? and f.departement_id = ?
           and e.statut = 'ACTIF' and ae.statut = 'ACTIVE'
-        """, Integer.class, input.evaluationId(), input.teacherId(), departmentId);
-    if (assignment == null || assignment == 0) {
+        """, input.evaluationId(), input.teacherId(), departmentId);
+    if (assignmentRows.isEmpty()) {
       throw notFound("Évaluation et enseignant ne correspondent pas à une affectation de ce département.");
     }
+    Integer overlaps = jdbc.queryForObject("""
+        select count(*) from autorisation_correction_enseignant
+        where evaluation_id = ? and enseignant_id = ?
+          and date_fermeture is null
+          and date_expiration > ? and date_debut < ?
+        """, Integer.class, input.evaluationId(), input.teacherId(),
+        Timestamp.from(input.startsAt()), Timestamp.from(input.expiresAt()));
+    if (overlaps != null && overlaps > 0) {
+      throw conflict("Une autorisation exceptionnelle est déjà active ou planifiée sur cette période pour cet enseignant.");
+    }
+    var target = assignmentRows.getFirst();
+    String teacherName = String.valueOf(target.get("teacher_name"));
+    String evaluationLabel = String.valueOf(target.get("evaluation"));
+    String courseCode = String.valueOf(target.get("course_code"));
+    UUID teacherUserId = (UUID) target.get("teacher_user_id");
     UUID id = UUID.randomUUID();
     UUID actorId = jdbc.queryForObject(
         "select id from utilisateur where login = ?", UUID.class, authentication.getName());
@@ -183,11 +205,28 @@ public class TeacherGradeReviewController {
         values (?, ?, ?, ?, ?, ?, ?)
         """, id, input.evaluationId(), input.teacherId(), actorId, input.reason().trim(),
         Timestamp.from(input.startsAt()), Timestamp.from(input.expiresAt()));
+    if (teacherUserId != null) {
+      jdbc.update("""
+          insert into notification_portail (utilisateur_id, canal, titre, message, objet_type, objet_id)
+          values (?, 'PORTAIL', ?, ?, 'autorisation_correction_enseignant', ?)
+          """,
+          teacherUserId,
+          "Accès exceptionnel : " + courseCode + " · " + evaluationLabel,
+          "Autorisation exceptionnelle accordée pour « " + evaluationLabel + " » (" + courseCode
+              + "). Motif : " + input.reason().trim(),
+          id);
+    }
     jdbc.update("""
         insert into journal_audit (utilisateur_id, action, objet_type, objet_id, motif)
         values (?, 'TEACHER_CORRECTION_ACCESS_GRANTED', 'autorisation_correction_enseignant', ?, ?)
-        """, actorId, id, input.reason().trim());
-    return Map.of("id", id, "status", "PLANIFIEE");
+        """, actorId, id, teacherName + " — " + courseCode + " · " + evaluationLabel + " : " + input.reason().trim());
+    String initialStatus = Instant.now().isBefore(input.startsAt()) ? "PLANIFIEE" : "ACTIVE";
+    return Map.of(
+        "id", id,
+        "status", initialStatus,
+        "teacherName", teacherName,
+        "evaluation", evaluationLabel,
+        "courseCode", courseCode);
   }
 
   @PutMapping("/autorisations/{authorizationId}/fermeture")

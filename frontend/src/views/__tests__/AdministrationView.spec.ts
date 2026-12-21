@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import AdministrationView from '../AdministrationView.vue'
+import { clearApiCredentials } from '../../services/api'
 
 const fetchMock = vi.fn<typeof fetch>()
 
@@ -11,6 +12,7 @@ function response(body: unknown): Response {
 describe('AdministrationView', () => {
   afterEach(() => {
     fetchMock.mockReset()
+    clearApiCredentials()
     vi.unstubAllGlobals()
   })
 

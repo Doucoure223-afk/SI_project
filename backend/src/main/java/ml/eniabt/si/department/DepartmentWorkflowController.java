@@ -77,10 +77,12 @@ public class DepartmentWorkflowController {
     return jdbc.queryForList("""
         select c.id, c.libelle, c.annee_id, a.libelle as annee,
                c.date_ouverture, c.date_fermeture, c.statut,
+               u.login as created_by,
                (select count(*) from importation i where i.campagne_id = c.id) as submissions,
                (select count(distinct i.evaluation_id) from importation i where i.campagne_id = c.id) as evaluations
         from campagne_saisie c
         join annee_academique a on a.id = c.annee_id
+        left join utilisateur u on u.id = c.responsable_id
         where c.perimetre_json ->> 'departmentId' = ?
            or exists (
              select 1 from importation i
@@ -121,8 +123,53 @@ public class DepartmentWorkflowController {
         """, id, input.label().trim(), input.academicYearId(), Timestamp.from(input.opensAt()), Timestamp.from(input.closesAt()),
         departmentId.toString(), actorId);
     audit(actorId, "DEPARTMENT_GRADE_CAMPAIGN_CREATED", "campagne_saisie", id,
-        "Création d’une campagne départementale");
-    return Map.of("id", id, "status", "PLANIFIEE");
+        "Création de la campagne « " + input.label().trim() + " »");
+    return Map.of("id", id, "label", input.label().trim(), "status", "PLANIFIEE");
+  }
+
+  @PutMapping("/campagnes/{campaignId}")
+  @Transactional
+  public Map<String, Object> updateCampaign(
+      @PathVariable UUID departmentId,
+      @PathVariable UUID campaignId,
+      @RequestBody CampaignCommand input,
+      Authentication authentication) {
+    verifyDepartmentAccess(departmentId, authentication);
+    var campaign = findCampaign(departmentId, campaignId);
+    String current = String.valueOf(campaign.get("statut"));
+    String currentLabel = String.valueOf(campaign.get("libelle"));
+    if ("FERMEE".equals(current)) {
+      throw conflict("La campagne « " + currentLabel + " » est clôturée et ne peut plus être modifiée. Accordez une autorisation exceptionnelle ciblée si nécessaire.");
+    }
+    if (input == null || input.label() == null || input.label().isBlank() || input.label().length() > 160
+        || input.opensAt() == null || input.closesAt() == null) {
+      throw badRequest("Intitulé et dates d’ouverture et de clôture sont requis.");
+    }
+    if (!input.closesAt().isAfter(input.opensAt())) {
+      throw badRequest("La clôture doit être postérieure à l’ouverture.");
+    }
+    String nextLabel = input.label().trim();
+    if ("OUVERTE".equals(current)) {
+      if (input.closesAt().isBefore(Instant.now())) {
+        throw conflict("La date de clôture d’une campagne ouverte ne peut pas être antérieure à maintenant.");
+      }
+      jdbc.update("""
+          update campagne_saisie
+          set libelle = ?, date_fermeture = ?
+          where id = ?
+          """, nextLabel, Timestamp.from(input.closesAt()), campaignId);
+    } else {
+      UUID nextYearId = input.academicYearId() != null ? input.academicYearId() : (UUID) campaign.get("annee_id");
+      requireExists("select count(*) from annee_academique where id = ?", "Année académique introuvable.", nextYearId);
+      jdbc.update("""
+          update campagne_saisie
+          set libelle = ?, annee_id = ?, date_ouverture = ?, date_fermeture = ?
+          where id = ?
+          """, nextLabel, nextYearId, Timestamp.from(input.opensAt()), Timestamp.from(input.closesAt()), campaignId);
+    }
+    audit(userId(authentication), "DEPARTMENT_GRADE_CAMPAIGN_UPDATED", "campagne_saisie",
+        campaignId, "Campagne « " + nextLabel + " » mise à jour (" + current + ")");
+    return Map.of("id", campaignId, "label", nextLabel, "status", current);
   }
 
   @PutMapping("/campagnes/{campaignId}/statut")
@@ -148,8 +195,8 @@ public class DepartmentWorkflowController {
     }
     jdbc.update("update campagne_saisie set statut = ? where id = ?", next, campaignId);
     audit(userId(authentication), "DEPARTMENT_GRADE_CAMPAIGN_STATUS_CHANGED", "campagne_saisie",
-        campaignId, current + " → " + next);
-    return Map.of("id", campaignId, "status", next);
+        campaignId, "Campagne « " + campaign.get("libelle") + " » : " + current + " → " + next);
+    return Map.of("id", campaignId, "label", campaign.get("libelle"), "status", next);
   }
 
   @GetMapping("/evaluations")
@@ -711,16 +758,18 @@ public class DepartmentWorkflowController {
         join utilisateur u on u.etudiant_id = d.etudiant_id and u.statut = 'ACTIF'
         where d.id = ?
         """, UUID.class, requestId);
-    String requestReference = jdbc.queryForObject(
-        "select reference_unique from demande_etudiant where id = ?", String.class, requestId);
+    var reqInfo = jdbc.queryForMap(
+        "select reference_unique, objet from demande_etudiant where id = ?", requestId);
+    String requestReference = String.valueOf(reqInfo.get("reference_unique"));
+    String requestSubject = String.valueOf(reqInfo.get("objet"));
     jdbc.update("""
         insert into notification (destinataire_id, demande_id, canal, contenu, statut)
         values (?, ?, 'PORTAIL', ?, 'NON_LUE')
         """, studentUserId, requestId,
-        "Le statut de votre demande " + requestReference + " est passé à " + next + ".");
+        "Demande " + requestReference + " (« " + requestSubject + " ») : statut passé à " + next + ".");
     audit(actorId, "DEPARTMENT_REQUEST_STATUS_CHANGED", "demande_etudiant", requestId,
-        current + " → " + next);
-    return Map.of("id", requestId, "status", next);
+        requestReference + " (" + requestSubject + ") : " + current + " → " + next);
+    return Map.of("id", requestId, "reference", requestReference, "subject", requestSubject, "status", next);
   }
 
   @GetMapping("/rapports")
@@ -774,11 +823,13 @@ public class DepartmentWorkflowController {
 
   private Map<String, Object> findCampaign(UUID departmentId, UUID campaignId) {
     return jdbc.query("""
-        select id, statut, date_ouverture, date_fermeture
+        select id, libelle, annee_id, statut, date_ouverture, date_fermeture
         from campagne_saisie
         where id = ? and perimetre_json ->> 'departmentId' = ?
         """, rs -> rs.next() ? Map.of(
             "id", (UUID) rs.getObject("id"),
+            "libelle", rs.getString("libelle"),
+            "annee_id", (UUID) rs.getObject("annee_id"),
             "statut", rs.getString("statut"),
             "date_ouverture", rs.getTimestamp("date_ouverture").toInstant(),
             "date_fermeture", rs.getTimestamp("date_fermeture").toInstant()) : null,

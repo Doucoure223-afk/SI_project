@@ -123,6 +123,67 @@ public class DepartmentEnrollmentController {
         """, departmentId);
   }
 
+  @GetMapping("/dossiers/{studentId}")
+  public Map<String, Object> studentDetail(
+      @PathVariable UUID departmentId,
+      @PathVariable UUID studentId,
+      Authentication authentication) {
+    accessGuard.verify(departmentId, authentication);
+    var students = jdbc.queryForList("""
+        select distinct e.id, e.matricule, e.nom, e.prenoms, e.email, e.statut
+        from etudiant e
+        join inscription_pedagogique ip on ip.etudiant_id = e.id
+        join programme_pedagogique p on p.id = ip.programme_id
+        join filiere f on f.id = p.filiere_id
+        where e.id = ? and f.departement_id = ?
+        """, studentId, departmentId);
+    if (students.isEmpty()) {
+      throw notFound("Dossier étudiant introuvable dans le périmètre de ce département.");
+    }
+    var enrollments = jdbc.queryForList("""
+        select ip.id as enrollment_id, ip.numero_inscription as reference,
+               ip.date_inscription as enrolled_at, ip.statut as status,
+               a.libelle as academic_year,
+               p.code as program_code, p.version as program_version,
+               pr.code as promotion_code, pr.libelle as promotion_label,
+               c.code as class_code, c.libelle as class_label,
+               g.code as group_code, g.libelle as group_label
+        from inscription_pedagogique ip
+        join promotion pr on pr.id = ip.promotion_id
+        join annee_academique a on a.id = pr.annee_id
+        join programme_pedagogique p on p.id = ip.programme_id
+        join filiere f on f.id = p.filiere_id
+        join classe c on c.id = p.classe_id
+        left join affectation_classe ac on ac.inscription_id = ip.id and ac.date_fin is null
+        left join affectation_groupe ag on ag.affectation_classe_id = ac.id and ag.date_fin is null
+        left join groupe_pedagogique g on g.id = ag.groupe_id
+        where ip.etudiant_id = ? and f.departement_id = ?
+        order by a.date_debut desc, ip.date_inscription desc
+        """, studentId, departmentId);
+    var courseEnrollments = jdbc.queryForList("""
+        select ie.id, ie.origine as origin, ie.statut as status,
+               a.libelle as academic_year,
+               ue.code as ue_code, ue.libelle as ue_label,
+               ec.code as ec_code, ec.libelle as ec_label
+        from inscription_ec ie
+        join inscription_pedagogique ip on ip.id = ie.inscription_id
+        join promotion pr on pr.id = ip.promotion_id
+        join annee_academique a on a.id = pr.annee_id
+        join programme_pedagogique p on p.id = ip.programme_id
+        join filiere f on f.id = p.filiere_id
+        join ue_element uel on uel.id = ie.ue_element_id
+        join element_constitutif ec on ec.id = uel.element_id
+        join programme_ue pu on pu.id = uel.programme_ue_id
+        join unite_enseignement ue on ue.id = pu.ue_id
+        where ip.etudiant_id = ? and f.departement_id = ?
+        order by a.date_debut desc, ue.code, ec.code
+        """, studentId, departmentId);
+    return Map.of(
+        "student", students.getFirst(),
+        "enrollments", enrollments,
+        "courseEnrollments", courseEnrollments);
+  }
+
   @PostMapping("/inscriptions")
   @ResponseStatus(HttpStatus.CREATED)
   @Transactional
@@ -131,6 +192,7 @@ public class DepartmentEnrollmentController {
       @RequestBody EnrollmentCommand input,
       Authentication authentication) {
     accessGuard.verify(departmentId, authentication);
+    requireAdmin(authentication);
     if (input == null || input.promotionId() == null || input.programId() == null
         || input.enrolledAt() == null) {
       throw badRequest("Promotion, programme et date d’inscription sont obligatoires.");
@@ -207,6 +269,7 @@ public class DepartmentEnrollmentController {
       @PathVariable UUID enrollmentId,
       Authentication authentication) {
     accessGuard.verify(departmentId, authentication);
+    requireAdmin(authentication);
     Map<String, Object> enrollment = jdbc.query("""
         select ip.programme_id, ip.promotion_id, ip.date_inscription, ip.statut,
                p.classe_id, p.annee_id
@@ -254,6 +317,7 @@ public class DepartmentEnrollmentController {
       @RequestBody TransferCommand input,
       Authentication authentication) {
     accessGuard.verify(departmentId, authentication);
+    requireAdmin(authentication);
     if (input == null || input.programId() == null || input.promotionId() == null
         || input.effectiveOn() == null || input.reason() == null || input.reason().isBlank()) {
       throw badRequest("Programme, promotion, date d’effet et motif du transfert sont obligatoires.");
@@ -368,6 +432,16 @@ public class DepartmentEnrollmentController {
     }
     audit(authentication, "TEACHING_GROUP_CREATED", "groupe_pedagogique", groupId, "Groupe créé.");
     return Map.of("id", groupId, "classId", classId, "code", code, "label", label);
+  }
+
+  private static void requireAdmin(Authentication authentication) {
+    boolean isAdmin = authentication != null && authentication.getAuthorities().stream()
+        .anyMatch(a -> "ADMIN".equals(a.getAuthority()));
+    if (!isAdmin) {
+      throw new ResponseStatusException(
+          HttpStatus.FORBIDDEN,
+          "La création, la validation et la modification administrative des inscriptions sont réservées à l’administration.");
+    }
   }
 
   private Target findTarget(UUID departmentId, UUID promotionId, UUID programId, LocalDate onDate) {

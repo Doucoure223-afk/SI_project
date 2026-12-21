@@ -1,5 +1,6 @@
 package ml.eniabt.si.config;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -11,6 +12,8 @@ import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.DisabledException;
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.authentication.event.AuthenticationFailureBadCredentialsEvent;
 import org.springframework.security.authentication.event.AuthenticationSuccessEvent;
 import org.springframework.security.config.Customizer;
@@ -41,7 +44,17 @@ public class SecurityConfiguration {
       @Value("${app.security.require-https:false}") boolean requireHttps) throws Exception {
     http.csrf(csrf -> csrf.disable()).cors(cors -> {})
         .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-        .httpBasic(basic -> {})
+        .httpBasic(basic -> basic.authenticationEntryPoint((request, response, authException) -> {
+          if (authException instanceof DisabledException) {
+            response.setStatus(HttpStatus.UNAUTHORIZED.value());
+            response.setContentType("application/json;charset=UTF-8");
+            response.getWriter().write("{\"status\":401,\"code\":\"ACCOUNT_DISABLED\",\"message\":\"Ce compte est désactivé. Contactez l'administration.\"}");
+            return;
+          }
+          response.setStatus(HttpStatus.UNAUTHORIZED.value());
+          response.setContentType("application/json;charset=UTF-8");
+          response.getWriter().write("{\"status\":401,\"code\":\"INVALID_CREDENTIALS\",\"message\":\"Identifiant ou mot de passe incorrect.\"}");
+        }))
         .addFilterBefore(new OncePerRequestFilter() {
           @Override
           protected void doFilterInternal(
@@ -79,6 +92,8 @@ public class SecurityConfiguration {
             .requestMatchers("/api/etudiants").hasAuthority("ADMIN")
             .requestMatchers("/api/referentiel/departements").permitAll()
             .requestMatchers("/api/**", "/actuator/health", "/swagger-ui/**", "/swagger-ui.html", "/api-docs/**").permitAll()
+            .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+            .requestMatchers("/error").permitAll()
             .anyRequest().denyAll());
     if (requireHttps) http.redirectToHttps(Customizer.withDefaults());
     return http.build();
@@ -113,19 +128,39 @@ public class SecurityConfiguration {
   }
 
   @Bean
+  DaoAuthenticationProvider authenticationProvider(
+      UserDetailsService userDetailsService, PasswordEncoder passwordEncoder) {
+    var provider = new DaoAuthenticationProvider(userDetailsService);
+    provider.setPasswordEncoder(passwordEncoder);
+    // Vérifier le mot de passe avant de signaler un compte désactivé (anti-énumération).
+    provider.setPreAuthenticationChecks(user -> {});
+    provider.setPostAuthenticationChecks(user -> {
+      if (!user.isEnabled()) {
+        throw new DisabledException("Ce compte est désactivé. Contactez l'administration.");
+      }
+    });
+    return provider;
+  }
+
+  @Bean
   UserDetailsService userDetailsService(
       JdbcTemplate jdbc,
       @Value("${app.security.reject-demo-admin:false}") boolean rejectDemoAdmin) {
     return login -> {
       var users = jdbc.queryForList("select id, login, mot_de_passe_hash, statut from utilisateur where login = ?", login);
-      if (users.isEmpty() || !"ACTIF".equals(users.getFirst().get("statut"))) throw new org.springframework.security.core.userdetails.UsernameNotFoundException(login);
+      if (users.isEmpty()) throw new org.springframework.security.core.userdetails.UsernameNotFoundException(login);
       var user = users.getFirst();
+      boolean active = "ACTIF".equals(user.get("statut"));
       if (rejectDemoAdmin && "admin".equals(login)
           && "{noop}change-me".equals(user.get("mot_de_passe_hash"))) {
         throw new org.springframework.security.core.userdetails.UsernameNotFoundException(login);
       }
       var roles = jdbc.queryForList("select r.code from role r join utilisateur_role ur on ur.role_id = r.id where ur.utilisateur_id = ? and ur.date_debut <= current_date and (ur.date_fin is null or ur.date_fin >= current_date)", String.class, user.get("id"));
-      return User.withUsername((String) user.get("login")).password((String) user.get("mot_de_passe_hash")).authorities(roles.toArray(String[]::new)).build();
+      return User.withUsername((String) user.get("login"))
+          .password((String) user.get("mot_de_passe_hash"))
+          .disabled(!active)
+          .authorities(roles.toArray(String[]::new))
+          .build();
     };
   }
 

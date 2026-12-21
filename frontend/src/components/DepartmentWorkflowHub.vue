@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { askConfirmation } from '../utils/feedback'
 import {
   departmentWorkflowApi,
   departmentAnnouncementApi,
@@ -260,11 +261,17 @@ function calculateDeliberation() {
   )
 }
 
-function publishDeliberation(deliberation: GradeDeliberation) {
-  if (!window.confirm(`Publier les résultats de ${deliberation.semestre_libelle} ?`)) return
+async function publishDeliberation(deliberation: GradeDeliberation) {
+  const confirmed = await askConfirmation({
+    title: 'Publier les résultats',
+    message: `Confirmer la publication des résultats de ${deliberation.semestre_libelle} ? Ils deviendront visibles dans l’espace étudiant.`,
+    confirmLabel: 'Publier',
+    tone: 'warning',
+  })
+  if (!confirmed) return
   void perform(
     () => departmentWorkflowApi.publishDeliberation(props.departmentId, deliberation.id),
-    'Résultats publiés. Ils sont désormais visibles dans l’espace étudiant.',
+    `Résultats de ${deliberation.semestre_libelle} publiés. Ils sont désormais visibles dans l’espace étudiant.`,
   )
 }
 
@@ -354,13 +361,79 @@ function createCampaign() {
     error.value = 'Aucune année académique n’est configurée.'
     return
   }
+  const label = campaignForm.value.label.trim()
   void perform(
     () => departmentWorkflowApi.createCampaign(props.departmentId, {
       ...campaignForm.value,
+      label,
       opensAt: toInstant(campaignForm.value.opensAt),
       closesAt: toInstant(campaignForm.value.closesAt),
     }),
-    'Campagne créée en attente de son ouverture.',
+    `Campagne « ${label} » créée en attente de son ouverture.`,
+  )
+}
+
+const campaignDetailTarget = ref<GradeCampaign | null>(null)
+const editingCampaign = ref<GradeCampaign | null>(null)
+const campaignEditForm = ref({ label: '', academicYearId: '', opensAt: '', closesAt: '' })
+
+function toLocalInputValue(iso: string) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function startEditCampaign(campaign: GradeCampaign) {
+  editingCampaign.value = campaign
+  campaignEditForm.value = {
+    label: campaign.libelle,
+    academicYearId: campaign.annee_id,
+    opensAt: toLocalInputValue(campaign.date_ouverture),
+    closesAt: toLocalInputValue(campaign.date_fermeture),
+  }
+}
+
+async function saveCampaignEdit() {
+  if (!editingCampaign.value) return
+  const target = editingCampaign.value
+  if (target.statut === 'OUVERTE') {
+    const confirmed = await askConfirmation({
+      title: 'Modifier une campagne ouverte',
+      message: `La campagne « ${target.libelle} » est actuellement ouverte. Confirmer la mise à jour de son intitulé ou de sa date de clôture ?`,
+      confirmLabel: 'Mettre à jour',
+      tone: 'warning',
+    })
+    if (!confirmed) return
+  }
+  const nextLabel = campaignEditForm.value.label.trim()
+  await perform(
+    () => departmentWorkflowApi.updateCampaign(props.departmentId, target.id, {
+      label: nextLabel,
+      academicYearId: campaignEditForm.value.academicYearId,
+      opensAt: toInstant(campaignEditForm.value.opensAt),
+      closesAt: toInstant(campaignEditForm.value.closesAt),
+    }),
+    `Campagne « ${nextLabel} » mise à jour.`,
+  )
+  editingCampaign.value = null
+}
+
+async function toggleCampaignStatus(campaign: GradeCampaign, nextStatus: 'OUVERTE' | 'FERMEE') {
+  if (nextStatus === 'FERMEE') {
+    const confirmed = await askConfirmation({
+      title: 'Clôturer la campagne',
+      message: `Clôturer la campagne « ${campaign.libelle} » ? Les dépôts de notes seront fermés (des autorisations exceptionnelles ciblées resteront possibles).`,
+      confirmLabel: 'Fermer la campagne',
+      tone: 'danger',
+    })
+    if (!confirmed) return
+  }
+  await perform(
+    () => departmentWorkflowApi.changeCampaignStatus(props.departmentId, campaign.id, nextStatus),
+    nextStatus === 'OUVERTE'
+      ? `Campagne « ${campaign.libelle} » ouverte.`
+      : `Campagne « ${campaign.libelle} » fermée.`,
   )
 }
 
@@ -419,29 +492,44 @@ function decideTeacherGradeSubmission(submission: TeacherGradeSubmission, decisi
   )
 }
 
-function authorizeCorrection() {
+async function authorizeCorrection() {
   const evaluation = evaluations.value.find((item) => item.id === correctionForm.value.evaluationId)
   if (!evaluation) {
     error.value = 'Choisissez une évaluation.'
     return
   }
+  const reason = correctionForm.value.reason.trim()
+  const confirmed = await askConfirmation({
+    title: 'Confirmer l’accès exceptionnel',
+    message: `Accorder un accès exceptionnel à ${evaluation.teacher} pour ${evaluation.course_code} · ${evaluation.libelle} (motif : ${reason}) ?`,
+    confirmLabel: 'Accorder l’accès',
+    tone: 'warning',
+  })
+  if (!confirmed) return
   void perform(
     () => departmentWorkflowApi.authorizeTeacherCorrection(props.departmentId, {
       teacherId: evaluation.teacher_id,
       evaluationId: evaluation.id,
       startsAt: toInstant(correctionForm.value.startsAt),
       expiresAt: toInstant(correctionForm.value.expiresAt),
-      reason: correctionForm.value.reason.trim(),
+      reason,
     }),
-    'Accès temporaire accordé à l’enseignant.',
+    `Accès exceptionnel accordé à ${evaluation.teacher} pour ${evaluation.course_code} · ${evaluation.libelle}.`,
   )
 }
 
-function closeCorrection(authorization: TeacherCorrectionAuthorization) {
-  if (!window.confirm('Fermer immédiatement cet accès temporaire ?')) return
+async function closeCorrection(authorization: TeacherCorrectionAuthorization) {
+  const teacherFullName = `${authorization.teacher_first_names} ${authorization.teacher_last_name}`.trim()
+  const confirmed = await askConfirmation({
+    title: 'Fermer l’accès temporaire',
+    message: `Fermer immédiatement l’accès temporaire de ${teacherFullName} pour ${authorization.course_code} · ${authorization.evaluation} ?`,
+    confirmLabel: 'Fermer maintenant',
+    tone: 'danger',
+  })
+  if (!confirmed) return
   void perform(
     () => departmentWorkflowApi.closeTeacherCorrection(props.departmentId, authorization.id),
-    'Accès temporaire fermé immédiatement.',
+    `Accès temporaire fermé pour ${teacherFullName} (${authorization.course_code} · ${authorization.evaluation}).`,
   )
 }
 
@@ -469,19 +557,31 @@ function createAnnouncement() {
   )
 }
 
-function publishAnnouncement(announcement: ManagedAnnouncement) {
-  if (!window.confirm(`Publier « ${announcement.titre} » ?`)) return
+async function publishAnnouncement(announcement: ManagedAnnouncement) {
+  const confirmed = await askConfirmation({
+    title: 'Publier l’annonce',
+    message: `Publier l’annonce « ${announcement.titre} » auprès des étudiants du département ?`,
+    confirmLabel: 'Publier',
+    tone: 'primary',
+  })
+  if (!confirmed) return
   void perform(
     () => departmentAnnouncementApi.publish(props.departmentId, announcement.id),
-    'Annonce publiée et notifications portail générées pour les étudiants du département.',
+    `Annonce « ${announcement.titre} » publiée et notifications générées pour les étudiants du département.`,
   )
 }
 
-function closeAnnouncement(announcement: ManagedAnnouncement) {
-  if (!window.confirm(`Clôturer « ${announcement.titre} » ?`)) return
+async function closeAnnouncement(announcement: ManagedAnnouncement) {
+  const confirmed = await askConfirmation({
+    title: 'Clôturer l’annonce',
+    message: `Clôturer l’annonce « ${announcement.titre} » ? Elle sera retirée de la liste étudiante.`,
+    confirmLabel: 'Clôturer',
+    tone: 'danger',
+  })
+  if (!confirmed) return
   void perform(
     () => departmentAnnouncementApi.close(props.departmentId, announcement.id),
-    'Annonce clôturée et retirée de la liste étudiante.',
+    `Annonce « ${announcement.titre} » clôturée et retirée de la liste étudiante.`,
   )
 }
 
@@ -502,7 +602,7 @@ function updateRequest(request: DepartmentRequest) {
   }
   void perform(
     () => departmentWorkflowApi.changeRequestStatus(props.departmentId, request.id, nextStatus, reason),
-    'Statut mis à jour et historique enregistré.',
+    `Demande ${request.reference_unique} (« ${request.objet} ») passée à ${nextStatus}. Notification envoyée à l’étudiant.`,
   )
 }
 
@@ -586,6 +686,10 @@ function isCampaignInWindow(campaign: GradeCampaign) {
 
 onMounted(loadWorkflows)
 watch(() => props.departmentId, loadWorkflows)
+watch(() => props.activeModule, () => {
+  error.value = ''
+  notice.value = ''
+})
 watch(selectedSemesterId, loadCurriculum)
 </script>
 
@@ -683,22 +787,35 @@ watch(selectedSemesterId, loadCurriculum)
                     <td>{{ campaign.libelle }}</td><td>{{ campaign.annee }}</td>
                     <td>{{ formatDateTime(campaign.date_ouverture) }} – {{ formatDateTime(campaign.date_fermeture) }}</td>
                     <td>{{ campaign.statut }}</td>
-                    <td>
-                      <button
-                        v-if="campaign.statut === 'PLANIFIEE' && isCampaignInWindow(campaign)"
-                        class="btn btn-sm btn-outline-primary"
-                        type="button"
-                        :disabled="saving"
-                        @click="perform(() => departmentWorkflowApi.changeCampaignStatus(departmentId, campaign.id, 'OUVERTE'), 'Campagne ouverte.')"
-                      >Ouvrir</button>
-                      <button
-                        v-else-if="campaign.statut === 'OUVERTE'"
-                        class="btn btn-sm btn-outline-danger"
-                        type="button"
-                        :disabled="saving"
-                        @click="perform(() => departmentWorkflowApi.changeCampaignStatus(departmentId, campaign.id, 'FERMEE'), 'Campagne fermée.')"
-                      >Fermer</button>
-                      <span v-else class="small text-muted">—</span>
+                    <td class="text-nowrap">
+                      <div class="d-flex flex-wrap gap-1">
+                        <button
+                          class="btn btn-sm btn-outline-secondary"
+                          type="button"
+                          @click="campaignDetailTarget = campaign"
+                        >Détails</button>
+                        <button
+                          v-if="campaign.statut === 'PLANIFIEE' || campaign.statut === 'OUVERTE'"
+                          class="btn btn-sm btn-outline-primary"
+                          type="button"
+                          :disabled="saving"
+                          @click="startEditCampaign(campaign)"
+                        >Modifier</button>
+                        <button
+                          v-if="campaign.statut === 'PLANIFIEE' && isCampaignInWindow(campaign)"
+                          class="btn btn-sm btn-outline-primary"
+                          type="button"
+                          :disabled="saving"
+                          @click="toggleCampaignStatus(campaign, 'OUVERTE')"
+                        >Ouvrir</button>
+                        <button
+                          v-else-if="campaign.statut === 'OUVERTE'"
+                          class="btn btn-sm btn-outline-danger"
+                          type="button"
+                          :disabled="saving"
+                          @click="toggleCampaignStatus(campaign, 'FERMEE')"
+                        >Fermer</button>
+                      </div>
                     </td>
                   </tr>
                   <tr v-if="!campaigns.length"><td colspan="5" class="text-center text-muted">Aucune campagne.</td></tr>
@@ -768,10 +885,17 @@ watch(selectedSemesterId, loadCurriculum)
               </form>
               <div class="table-responsive mt-3">
                 <table class="sky-table table table-sm">
-                  <thead><tr><th>Évaluation / enseignant</th><th>Période</th><th>État</th><th>Action</th></tr></thead>
+                  <thead><tr><th>Évaluation / enseignant</th><th>Motif</th><th>Période</th><th>État</th><th>Action</th></tr></thead>
                   <tbody>
                     <tr v-for="access in correctionAuthorizations" :key="access.id">
-                      <td>{{ access.course_code }} · {{ access.evaluation }}<br /><small>{{ access.teacher_first_names }} {{ access.teacher_last_name }}</small></td>
+                      <td>
+                        {{ access.course_code }} · {{ access.evaluation }}
+                        <br /><small>{{ access.teacher_first_names }} {{ access.teacher_last_name }} ({{ access.teacher_code }})</small>
+                      </td>
+                      <td>
+                        <small>{{ access.motif }}</small>
+                        <small v-if="access.author_login" class="d-block text-muted">Par : {{ access.author_login }}</small>
+                      </td>
                       <td>{{ formatDateTime(access.date_debut) }} – {{ formatDateTime(access.date_expiration) }}</td>
                       <td>{{ access.status }}</td>
                       <td>
@@ -781,7 +905,7 @@ watch(selectedSemesterId, loadCurriculum)
                         <span v-else>—</span>
                       </td>
                     </tr>
-                    <tr v-if="!correctionAuthorizations.length"><td colspan="4" class="text-center text-muted">Aucune autorisation temporaire.</td></tr>
+                    <tr v-if="!correctionAuthorizations.length"><td colspan="5" class="text-center text-muted">Aucune autorisation temporaire.</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -1225,6 +1349,61 @@ watch(selectedSemesterId, loadCurriculum)
         </div>
       </template>
     </section>
+
+    <div v-if="campaignDetailTarget" class="dialog-backdrop" @click.self="campaignDetailTarget = null">
+      <section class="edit-dialog" role="dialog" aria-modal="true" aria-labelledby="campaign-detail-title">
+        <div class="d-flex justify-content-between align-items-start mb-3">
+          <div>
+            <p class="small text-muted mb-1">FICHE DE CAMPAGNE</p>
+            <h2 id="campaign-detail-title" class="h5 mb-0">{{ campaignDetailTarget.libelle }}</h2>
+          </div>
+          <button class="btn btn-sm btn-light" type="button" aria-label="Fermer" @click="campaignDetailTarget = null">
+            <i class="fas fa-times" aria-hidden="true" />
+          </button>
+        </div>
+        <dl class="row small mb-3">
+          <dt class="col-5 text-muted">Année académique</dt><dd class="col-7">{{ campaignDetailTarget.annee }}</dd>
+          <dt class="col-5 text-muted">État</dt><dd class="col-7">{{ campaignDetailTarget.statut }}</dd>
+          <dt class="col-5 text-muted">Ouverture</dt><dd class="col-7">{{ formatDateTime(campaignDetailTarget.date_ouverture) }}</dd>
+          <dt class="col-5 text-muted">Clôture</dt><dd class="col-7">{{ formatDateTime(campaignDetailTarget.date_fermeture) }}</dd>
+          <dt class="col-5 text-muted">Créée par</dt><dd class="col-7">{{ campaignDetailTarget.created_by ?? '—' }}</dd>
+          <dt class="col-5 text-muted">Dépôts / évaluations</dt>
+          <dd class="col-7">{{ campaignDetailTarget.submissions }} dépôt(s) · {{ campaignDetailTarget.evaluations }} évaluation(s)</dd>
+        </dl>
+        <p v-if="campaignDetailTarget.statut === 'FERMEE'" class="small text-muted mb-3">
+          Cette campagne est clôturée et figée. Pour permettre une saisie ou correction tardive à un enseignant, utilisez une autorisation exceptionnelle ciblée.
+        </p>
+        <div class="d-flex justify-content-end">
+          <button class="btn btn-primary btn-sm" type="button" @click="campaignDetailTarget = null">Fermer</button>
+        </div>
+      </section>
+    </div>
+
+    <div v-if="editingCampaign" class="dialog-backdrop" @click.self="editingCampaign = null">
+      <section class="edit-dialog" role="dialog" aria-modal="true" aria-labelledby="campaign-edit-title">
+        <div class="d-flex justify-content-between align-items-start mb-3">
+          <div>
+            <p class="small text-muted mb-1">MODIFIER LA CAMPAGNE ({{ editingCampaign.statut }})</p>
+            <h2 id="campaign-edit-title" class="h5 mb-0">{{ editingCampaign.libelle }}</h2>
+          </div>
+          <button class="btn btn-sm btn-light" type="button" aria-label="Fermer" @click="editingCampaign = null">
+            <i class="fas fa-times" aria-hidden="true" />
+          </button>
+        </div>
+        <form @submit.prevent="saveCampaignEdit">
+          <label class="form-label small" for="edit-campaign-label">Intitulé</label>
+          <input id="edit-campaign-label" v-model="campaignEditForm.label" class="form-control form-control-sm mb-2" maxlength="160" required />
+          <label v-if="editingCampaign.statut === 'PLANIFIEE'" class="form-label small" for="edit-campaign-open">Ouverture</label>
+          <input v-if="editingCampaign.statut === 'PLANIFIEE'" id="edit-campaign-open" v-model="campaignEditForm.opensAt" class="form-control form-control-sm mb-2" type="datetime-local" required />
+          <label class="form-label small" for="edit-campaign-close">Clôture</label>
+          <input id="edit-campaign-close" v-model="campaignEditForm.closesAt" class="form-control form-control-sm mb-3" type="datetime-local" required />
+          <div class="d-flex justify-content-end gap-2">
+            <button class="btn btn-outline-secondary btn-sm" type="button" @click="editingCampaign = null">Annuler</button>
+            <button class="btn btn-primary btn-sm" type="submit" :disabled="saving">Enregistrer</button>
+          </div>
+        </form>
+      </section>
+    </div>
   </section>
 </template>
 

@@ -446,6 +446,43 @@ public class TeacherPortalController {
         """, teacherId);
   }
 
+  @GetMapping("/notifications")
+  public List<Map<String, Object>> notifications(Authentication authentication) {
+    accessGuard.teacherId(authentication);
+    UUID actorId = userId(authentication);
+    return jdbc.queryForList("""
+        select id, titre, message, objet_type, objet_id, statut, date_creation, date_lecture
+        from notification_portail
+        where utilisateur_id = ? and canal = 'PORTAIL'
+        order by date_creation desc
+        limit 100
+        """, actorId);
+  }
+
+  @PutMapping("/notifications/{notificationId}/lecture")
+  public Map<String, Object> markNotificationRead(
+      @PathVariable UUID notificationId, Authentication authentication) {
+    accessGuard.teacherId(authentication);
+    UUID actorId = userId(authentication);
+    int updated = jdbc.update("""
+        update notification_portail set statut = 'LUE', date_lecture = now()
+        where id = ? and utilisateur_id = ? and canal = 'PORTAIL'
+        """, notificationId, actorId);
+    if (updated != 1) throw notFound("Notification introuvable.");
+    return Map.of("id", notificationId, "status", "LUE");
+  }
+
+  @PutMapping("/notifications/lecture-totale")
+  public Map<String, Object> markAllNotificationsRead(Authentication authentication) {
+    accessGuard.teacherId(authentication);
+    UUID actorId = userId(authentication);
+    int updated = jdbc.update("""
+        update notification_portail set statut = 'LUE', date_lecture = now()
+        where utilisateur_id = ? and canal = 'PORTAIL' and statut <> 'LUE'
+        """, actorId);
+    return Map.of("updated", updated, "status", "LUE");
+  }
+
   private void saveGrade(
       UUID evaluationId, UUID teacherId, UUID actorId, GradeInput input,
       String absence, BigDecimal score) {

@@ -1,18 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import eniLogo from '../assets/eni-abt-logo.png'
 import courInterieure from '../assets/campus/cour-interieure-campus.jpg'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
+import PortalMismatchBanner from '../components/ui/PortalMismatchBanner.vue'
 import DepartmentWorkflowHub from '../components/DepartmentWorkflowHub.vue'
 import DepartmentEnrollmentHub from '../components/DepartmentEnrollmentHub.vue'
 import { formatDateFr } from '../utils/formatters'
+import { resolvePortalMismatch, type PortalMismatchInfo } from '../utils/portalAuth'
 import {
   authApi,
   clearApiCredentials,
   departmentApi,
-  setApiCredentials,
+  setPortalCredentials,
   type Department,
   type DepartmentOverview,
   type DepartmentProgram,
@@ -38,7 +40,12 @@ const loadingWorkspace = ref(false)
 const authenticated = ref(false)
 const activeWorkflowModule = ref<DepartmentWorkflowModule | null>(null)
 const activeSidebarItem = ref<'dashboard' | 'assignments' | 'enrollment' | DepartmentWorkflowModule>('dashboard')
+watch([activeSidebarItem, activeWorkflowModule], () => {
+  error.value = ''
+  assignmentError.value = ''
+})
 const error = ref('')
+const portalMismatch = ref<PortalMismatchInfo | null>(null)
 const assignmentError = ref('')
 const lastUpdated = ref<Date | null>(null)
 const pilotageHeadcounts = ref<Awaited<ReturnType<typeof departmentApi.pilotageHeadcounts>> | null>(null)
@@ -116,13 +123,15 @@ async function loadPilotage() {
 }
 
 async function connect() {
+  if (loadingWorkspace.value) return
   if (!selectedDepartment.value || !login.value.trim() || !password.value) {
     error.value = 'Choisissez un département et renseignez vos identifiants.'
     return
   }
-  setApiCredentials(login.value.trim(), password.value)
+  setPortalCredentials(login.value.trim(), password.value)
   loadingWorkspace.value = true
   error.value = ''
+  portalMismatch.value = null
   try {
     const [nextOverview, nextProgrammes, nextReferences, nextAssignments] = await Promise.all([
       departmentApi.overview(selectedDepartment.value),
@@ -139,19 +148,31 @@ async function connect() {
     authenticated.value = true
   } catch (reason) {
     let message = reason instanceof Error ? reason.message : 'Accès refusé ou service indisponible.'
-    if (message.includes('droits nécessaires') && typeof authApi?.me === 'function') {
-      const me = await authApi.me().catch(() => null)
-      if (me?.departments?.length) {
-        const allowed = me.departments.map((d) => `${d.libelle} (${d.code})`).join(', ')
-        message = `Ce compte ne dispose pas des droits nécessaires pour ce département. Départements autorisés : ${allowed}.`
-      } else if (me) {
-        message = 'Ce compte est authentifié mais ne possède aucun mandat départemental actif.'
+    const mismatch = await resolvePortalMismatch('department', message)
+    if (mismatch) {
+      portalMismatch.value = mismatch
+      overview.value = null
+      programmes.value = []
+      authenticated.value = false
+    } else {
+      if (message.includes('droits nécessaires') && typeof authApi?.me === 'function') {
+        const me = await authApi.me().catch(() => null)
+        if (me?.departments?.length) {
+          const allowed = me.departments.map((d) => `${d.libelle} (${d.code})`).join(', ')
+          message = `Ce compte ne dispose pas des droits nécessaires pour ce département. Départements autorisés : ${allowed}.`
+        } else if (me) {
+          message = 'Ce compte est authentifié mais ne possède aucun mandat départemental actif.'
+        } else {
+          clearApiCredentials()
+        }
+      } else {
+        clearApiCredentials()
       }
+      error.value = message
+      overview.value = null
+      programmes.value = []
+      authenticated.value = false
     }
-    error.value = message
-    overview.value = null
-    programmes.value = []
-    authenticated.value = false
   } finally {
     loadingWorkspace.value = false
   }
@@ -171,8 +192,10 @@ async function changeDepartment() {
 function disconnect() {
   clearApiCredentials()
   authenticated.value = false
+  portalMismatch.value = null
   login.value = ''
   password.value = ''
+  error.value = ''
   overview.value = null
   programmes.value = []
   references.value = null
@@ -388,7 +411,9 @@ onMounted(loadDepartments)
             </h1>
             <div class="card-body">
               <p class="text-muted small">Connectez-vous pour accéder à l’espace départemental.</p>
-              <p v-if="assignmentError" class="alert alert-danger py-2 small" role="alert">{{ assignmentError }}</p>
+              <PortalMismatchBanner v-if="portalMismatch" :mismatch="portalMismatch" @reset="disconnect" />
+              <p v-else-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
+              <p v-else-if="assignmentError" class="alert alert-danger py-2 small" role="alert">{{ assignmentError }}</p>
               <p v-else-if="loadingDepartments" class="alert alert-light py-2 small" role="status">
                 Chargement des départements…
               </p>

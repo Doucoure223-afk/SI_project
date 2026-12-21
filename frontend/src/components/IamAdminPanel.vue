@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import StatusBadge from './ui/StatusBadge.vue'
+import { askConfirmation } from '../utils/feedback'
 import {
   iamAdminApi,
   type AuditLogItem,
@@ -108,7 +109,12 @@ async function saveAccountStatus() {
   if (
     editForm.value.statut !== 'ACTIF' &&
     editForm.value.statut !== selectedDetail.value.user.statut &&
-    !window.confirm(`Confirmer le passage du compte ${selectedDetail.value.user.login} au statut ${editForm.value.statut} ?`)
+    !(await askConfirmation({
+      title: 'Modifier le statut du compte',
+      message: `Confirmer le passage du compte ${selectedDetail.value.user.login} au statut ${editForm.value.statut} ?`,
+      confirmLabel: 'Confirmer',
+      tone: 'warning',
+    }))
   ) {
     return
   }
@@ -143,7 +149,12 @@ async function assignRole() {
 
 async function removeRole(userRoleId: string, roleCode: string) {
   if (!selectedDetail.value) return
-  if (!window.confirm(`Retirer le rôle ${roleCode} à ${selectedDetail.value.user.login} ?`)) return
+  if (!(await askConfirmation({
+    title: 'Retirer un rôle',
+    message: `Retirer le rôle ${roleCode} à ${selectedDetail.value.user.login} ?`,
+    confirmLabel: 'Retirer',
+    tone: 'danger',
+  }))) return
   error.value = ''
   feedback.value = ''
   try {
@@ -176,7 +187,12 @@ async function assignResponsibility() {
 
 async function closeResp(respId: string) {
   if (!selectedDetail.value) return
-  if (!window.confirm('Clôturer ce mandat départemental ?')) return
+  if (!(await askConfirmation({
+    title: 'Clôturer le mandat',
+    message: 'Clôturer ce mandat départemental ?',
+    confirmLabel: 'Clôturer',
+    tone: 'danger',
+  }))) return
   error.value = ''
   try {
     await iamAdminApi.closeResponsibility(selectedDetail.value.user.id, respId)

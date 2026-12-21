@@ -244,6 +244,18 @@ public class StudentPortalController {
     return Map.of("id", notificationId, "status", "LUE");
   }
 
+  @PutMapping("/notifications/lecture-totale")
+  public Map<String, Object> markAllNotificationsRead(Authentication authentication) {
+    UUID userId = jdbc.queryForObject(
+        "select id from utilisateur where login = ?", UUID.class, authentication.getName());
+    studentId(authentication);
+    int updated = jdbc.update("""
+        update notification set statut = 'LUE', date_lecture = now()
+        where destinataire_id = ? and canal = 'PORTAIL' and statut <> 'LUE'
+        """, userId);
+    return Map.of("updated", updated, "status", "LUE");
+  }
+
   @PostMapping("/demandes")
   @ResponseStatus(HttpStatus.CREATED)
   @Transactional
@@ -281,7 +293,7 @@ public class StudentPortalController {
           (demande_id, nouveau_statut, auteur_id, motif)
         values (?, 'SOUMISE', ?, 'Création depuis le portail étudiant')
         """, requestId, actorId);
-    return Map.of("id", requestId, "reference", reference, "status", "SOUMISE");
+    return Map.of("id", requestId, "reference", reference, "subject", subject, "status", "SOUMISE");
   }
 
   private UUID studentId(Authentication authentication) {

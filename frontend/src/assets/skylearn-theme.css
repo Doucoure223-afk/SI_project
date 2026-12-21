@@ -984,3 +984,38 @@ select.form-select::picker-icon {
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
 }
+
+.edit-dialog,
+.eni-modal-dialog {
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  animation: eni-dialog-in 0.16s ease-out;
+}
+
+@keyframes eni-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (max-width: 767.98px) {
+  .eni-portal-switcher a,
+  .btn-sm {
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .edit-dialog,
+  .eni-modal-dialog {
+    animation: none;
+  }
+}
