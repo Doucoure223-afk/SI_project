@@ -11,6 +11,7 @@ import {
   administrationApi,
   authApi,
   clearApiCredentials,
+  isServiceUnavailableError,
   restorePortalCredentials,
   setPortalCredentials,
   type Column,
@@ -97,7 +98,7 @@ const handoverError = ref('')
 const selectedHandoverTeacher = computed(() =>
   mandatesState.value.eligibleTeachers.find((t) => t.id === handoverForm.value.teacherId) ?? null,
 )
-const adminSection = ref<'all' | 'accounts' | 'audit' | 'announcements' | 'referentiel'>('all')
+const adminSection = ref<'all' | 'accounts' | 'audit' | 'announcements' | 'referentiel'>('accounts')
 const iamRefreshKey = ref(0)
 const showTokenReset = ref(false)
 const tokenResetForm = ref({ token: '', newPassword: '' })
@@ -444,8 +445,11 @@ onMounted(async () => {
   connecting.value = true
   try {
     await loadAdminWorkspace()
-  } catch {
-    clearApiCredentials()
+  } catch (reason) {
+    if (!isServiceUnavailableError(reason)) {
+      clearApiCredentials()
+    }
+    error.value = reason instanceof Error ? reason.message : 'Restauration de la session impossible.'
   } finally {
     connecting.value = false
   }

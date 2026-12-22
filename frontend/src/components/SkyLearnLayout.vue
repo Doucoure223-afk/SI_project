@@ -7,16 +7,20 @@ import { initialsFromLabel } from '../utils/formatters'
 import eniLogo from '../assets/eni-abt-logo.png'
 import dottedJpg from '../assets/skylearn/dotted.jpg'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   roleLabel?: string
   roles?: readonly RoleCode[]
   userLabel?: string
   userSubtitle?: string
   searchPlaceholder?: string
   searchModel?: string
+  showSearch?: boolean
   showNavigation?: boolean
   logoutTo?: string
-}>()
+}>(), {
+  showSearch: true,
+  showNavigation: true,
+})
 
 const emit = defineEmits<{
   'update:searchModel': [value: string]
@@ -63,8 +67,21 @@ function onDocumentClick(event: MouseEvent) {
   if (!target.closest('.sky-profile-dropdown')) profileOpen.value = false
 }
 
-onMounted(() => document.addEventListener('click', onDocumentClick))
-onUnmounted(() => document.removeEventListener('click', onDocumentClick))
+function onDocumentKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    profileOpen.value = false
+    sidebarOpen.value = false
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('click', onDocumentClick)
+  document.addEventListener('keydown', onDocumentKeydown)
+})
+onUnmounted(() => {
+  document.removeEventListener('click', onDocumentClick)
+  document.removeEventListener('keydown', onDocumentKeydown)
+})
 </script>
 
 <template>
@@ -123,12 +140,14 @@ onUnmounted(() => document.removeEventListener('click', onDocumentClick))
               type="button"
               class="toggle-btn btn btn-link p-1"
               aria-label="Ouvrir ou fermer le menu"
+              aria-controls="side-nav"
+              :aria-expanded="!sidebarOpen"
               @click="toggleSidebar"
             >
               <i class="fas fa-bars" aria-hidden="true" />
             </button>
 
-            <form class="form-header" @submit="onSearchSubmit">
+            <form v-if="showSearch !== false" class="form-header" @submit="onSearchSubmit">
               <input
                 id="primary-search"
                 class="form-control rounded-end-0"

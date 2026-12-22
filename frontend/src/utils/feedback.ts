@@ -17,6 +17,17 @@ export type ConfirmOptions = {
   tone?: 'primary' | 'danger' | 'warning'
 }
 
+export type PromptOptions = {
+  title: string
+  message: string
+  label: string
+  placeholder?: string
+  confirmLabel?: string
+  cancelLabel?: string
+  required?: boolean
+  tone?: 'primary' | 'danger' | 'warning'
+}
+
 export type ErrorDetailInfo = {
   title: string
   message: string
@@ -32,14 +43,17 @@ const toastTimers = new Map<number, ReturnType<typeof setTimeout>>()
 export const feedbackState = reactive<{
   toasts: ToastItem[]
   confirm: (ConfirmOptions & { open: boolean }) | null
+  prompt: (PromptOptions & { open: boolean }) | null
   errorDetail: ErrorDetailInfo | null
 }>({
   toasts: [],
   confirm: null,
+  prompt: null,
   errorDetail: null,
 })
 
 let confirmResolver: ((accepted: boolean) => void) | null = null
+let promptResolver: ((value: string | null) => void) | null = null
 let feedbackHostMounted = false
 
 export function setFeedbackHostMounted(mounted: boolean): void {
@@ -107,6 +121,41 @@ export function resolveConfirmation(accepted: boolean): void {
   if (resolver) resolver(accepted)
 }
 
+export function askInput(options: PromptOptions): Promise<string | null> {
+  if (!feedbackHostMounted) {
+    if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
+      const val = window.prompt(options.label)
+      return Promise.resolve(val === null ? null : val.trim())
+    }
+    return Promise.resolve(null)
+  }
+  if (promptResolver) {
+    promptResolver(null)
+    promptResolver = null
+  }
+  feedbackState.prompt = {
+    open: true,
+    title: options.title,
+    message: options.message,
+    label: options.label,
+    placeholder: options.placeholder ?? '',
+    confirmLabel: options.confirmLabel ?? 'Valider',
+    cancelLabel: options.cancelLabel ?? 'Annuler',
+    required: options.required ?? true,
+    tone: options.tone ?? 'primary',
+  }
+  return new Promise<string | null>((resolve) => {
+    promptResolver = resolve
+  })
+}
+
+export function resolveInput(value: string | null): void {
+  feedbackState.prompt = null
+  const resolver = promptResolver
+  promptResolver = null
+  if (resolver) resolver(value === null ? null : value.trim())
+}
+
 export function openErrorDetail(detail: ErrorDetailInfo): void {
   feedbackState.errorDetail = detail
 }
@@ -125,6 +174,11 @@ export function clearAllFeedback(): void {
     confirmResolver(false)
     confirmResolver = null
   }
+  if (promptResolver) {
+    promptResolver(null)
+    promptResolver = null
+  }
   feedbackState.confirm = null
+  feedbackState.prompt = null
   feedbackState.errorDetail = null
 }

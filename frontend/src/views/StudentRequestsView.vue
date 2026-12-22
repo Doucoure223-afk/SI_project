@@ -11,6 +11,7 @@ import { askConfirmation, pushToast } from '../utils/feedback'
 import { resolvePortalMismatch, type PortalMismatchInfo } from '../utils/portalAuth'
 import {
   clearApiCredentials,
+  isServiceUnavailableError,
   restoreStudentPortalCredentials,
   setStudentPortalCredentials,
   studentPortalApi,
@@ -159,7 +160,9 @@ onMounted(async () => {
   try {
     await loadPortalData()
   } catch (reason) {
-    clearApiCredentials()
+    if (!isServiceUnavailableError(reason)) {
+      clearApiCredentials()
+    }
     error.value = reason instanceof Error ? reason.message : 'Restauration de la session impossible.'
   } finally {
     loading.value = false

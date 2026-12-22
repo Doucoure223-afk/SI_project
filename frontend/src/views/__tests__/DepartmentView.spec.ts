@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import DepartmentView from '../DepartmentView.vue'
-import { clearApiCredentials } from '../../services/api'
+import { clearApiCredentials, setPortalCredentials } from '../../services/api'
 
 const fetchMock = vi.fn<typeof fetch>()
 const departmentId = 'dept-1'
@@ -168,5 +168,54 @@ describe('DepartmentView', () => {
     expect(createCall).toBeDefined()
     expect(JSON.parse(String(createCall?.[1]?.body))).toMatchObject({ code: 'LIC-INFO-L3', version: '2026.2', status: 'BROUILLON', filiereId: 'field-1', classeId: 'class-1' })
     expect(wrapper.text()).toContain('Programmes du département')
+  })
+
+  it('restores authenticated workspace and active section after a browser refresh (F5)', async () => {
+    mockDepartmentApi()
+    setPortalCredentials('chef', 'test-password')
+    vi.stubGlobal('fetch', fetchMock)
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', name: 'home', component: DepartmentView },
+        { path: '/operations', name: 'operations', component: { template: '<div />' } },
+        { path: '/administration', name: 'administration', component: { template: '<div />' } },
+        { path: '/etudiant/demandes', name: 'student-requests', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/?dept=dept-1&section=campaigns')
+    await router.isReady()
+
+    const wrapper = mount(DepartmentView, { global: { plugins: [router] } })
+    await flushPromises()
+
+    expect(wrapper.find('#side-nav').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Créer une campagne de notes')
+    expect(wrapper.find('.sky-login-page').exists()).toBe(false)
+  })
+
+  it('clears credentials on 401 expiration but preserves sessionStorage on temporary network failure', async () => {
+    setPortalCredentials('chef', 'test-password')
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/referentiel/departements')) return response([{ id: departmentId, code: 'INFO', libelle: 'Informatique', actif: true }])
+      throw new TypeError('Failed to fetch')
+    })
+
+    const networkWrapper = mountView()
+    await flushPromises()
+    expect(networkWrapper.text()).toContain('Service momentanément indisponible')
+    expect(window.sessionStorage.getItem('eniabt.api.authorization')).toBeTruthy()
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/referentiel/departements')) return response([{ id: departmentId, code: 'INFO', libelle: 'Informatique', actif: true }])
+      return response({ message: 'Unauthorized' }, 401)
+    })
+
+    const expiredWrapper = mountView()
+    await flushPromises()
+    expect(expiredWrapper.text()).toContain('Votre session a expiré')
+    expect(window.sessionStorage.getItem('eniabt.api.authorization')).toBeNull()
   })
 })

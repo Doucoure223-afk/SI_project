@@ -21,7 +21,7 @@ export const ROLE_NAVIGATION_ITEMS: readonly NavItem[] = [
     label: 'Espace enseignant',
     to: '/enseignant',
     icon: 'fas fa-chalkboard-teacher',
-    roles: ['ENSEIGNANT', 'RESPONSABLE_DEPARTEMENT'],
+    roles: ['ENSEIGNANT'],
   },
   {
     id: 'student',

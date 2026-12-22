@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { formatDateFr } from '../utils/formatters'
 import {
   departmentApi,
@@ -145,6 +145,16 @@ function toggleSort(column: typeof sortBy.value) {
   }
 }
 
+function ariaSortFor(column: typeof sortBy.value): 'ascending' | 'descending' | 'none' {
+  if (sortBy.value !== column) return 'none'
+  return sortDirection.value === 'asc' ? 'ascending' : 'descending'
+}
+
+function sortMarker(column: typeof sortBy.value): string {
+  if (sortBy.value !== column) return '↕'
+  return sortDirection.value === 'asc' ? '▲' : '▼'
+}
+
 async function load() {
   if (!props.departmentId) return
   loading.value = true
@@ -189,7 +199,37 @@ function escapeCsvCell(value: string | null | undefined): string {
   return `"${safe}"`
 }
 
+function activeFilterSummary(): string {
+  const parts: string[] = []
+  if (filters.query.trim()) parts.push(`recherche=${filters.query.trim()}`)
+  if (filters.academicYear) parts.push(`année=${filters.academicYear}`)
+  if (filters.programCode) parts.push(`programme=${filters.programCode}`)
+  if (filters.promotionId) {
+    const promo = promotionOptions.value.find((p) => p.id === filters.promotionId)
+    parts.push(`promotion=${promo?.label ?? filters.promotionId}`)
+  }
+  if (filters.classCode) parts.push(`classe=${filters.classCode}`)
+  if (filters.groupFilter) parts.push(`groupe=${filters.groupFilter === '__NONE__' ? 'Sans groupe' : filters.groupFilter}`)
+  if (filters.status) parts.push(`statut=${filters.status}`)
+  return parts.length ? parts.join(', ') : 'Aucun filtre (périmètre complet)'
+}
+
 function exportFilteredCsv() {
+  error.value = ''
+  notice.value = ''
+  if (!filteredEnrollments.value.length) {
+    error.value = 'Aucun résultat à exporter avec les filtres actifs.'
+    return
+  }
+
+  const generatedAt = new Date().toISOString().slice(0, 16).replace('T', ' ')
+  const metadataLines = [
+    ['# Export scolarité ENI-ABT', 'Consultation départementale'].map(escapeCsvCell).join(';'),
+    ['# Généré le', generatedAt].map(escapeCsvCell).join(';'),
+    ['# Filtres actifs', activeFilterSummary()].map(escapeCsvCell).join(';'),
+    ['# Effectif exporté', String(filteredEnrollments.value.length)].map(escapeCsvCell).join(';'),
+  ]
+
   const headers = ['Matricule', 'Nom', 'Prénoms', 'Année académique', 'Promotion', 'Classe', 'Groupe', 'Programme', 'Statut', 'Date inscription', 'Référence']
   const rows = filteredEnrollments.value.map((item) => [
     item.matricule,
@@ -205,7 +245,7 @@ function exportFilteredCsv() {
     item.reference,
   ].map(escapeCsvCell).join(';'))
 
-  const csvContent = `\uFEFF${headers.map(escapeCsvCell).join(';')}\n${rows.join('\n')}`
+  const csvContent = `\uFEFF${metadataLines.join('\n')}\n${headers.map(escapeCsvCell).join(';')}\n${rows.join('\n')}`
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
@@ -213,6 +253,7 @@ function exportFilteredCsv() {
   link.download = `scolarite-inscriptions-${new Date().toISOString().slice(0, 10)}.csv`
   link.click()
   URL.revokeObjectURL(url)
+  notice.value = `Export CSV généré (${rows.length} inscription(s)).`
 }
 
 async function createGroup() {
@@ -243,7 +284,19 @@ watch(() => groupClasses.value, () => {
   }
 })
 
-onMounted(load)
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && detailTarget.value) {
+    closeStudentDetail()
+  }
+}
+
+onMounted(() => {
+  load()
+  document.addEventListener('keydown', onKeydown)
+})
+onUnmounted(() => {
+  document.removeEventListener('keydown', onKeydown)
+})
 </script>
 
 <template>
@@ -387,26 +440,26 @@ onMounted(load)
         <table class="sky-table table table-sm align-middle mb-0">
           <thead>
             <tr>
-              <th>
+              <th :aria-sort="ariaSortFor('nom')">
                 <button type="button" class="btn btn-link btn-sm p-0 fw-semibold text-decoration-none" @click="toggleSort('nom')">
-                  Étudiant
+                  Étudiant <span class="small text-muted" aria-hidden="true">{{ sortMarker('nom') }}</span>
                 </button>
               </th>
               <th>Année / promotion</th>
-              <th>
+              <th :aria-sort="ariaSortFor('classe')">
                 <button type="button" class="btn btn-link btn-sm p-0 fw-semibold text-decoration-none" @click="toggleSort('classe')">
-                  Classe / groupe
+                  Classe / groupe <span class="small text-muted" aria-hidden="true">{{ sortMarker('classe') }}</span>
                 </button>
               </th>
               <th>Programme</th>
-              <th>
+              <th :aria-sort="ariaSortFor('statut')">
                 <button type="button" class="btn btn-link btn-sm p-0 fw-semibold text-decoration-none" @click="toggleSort('statut')">
-                  Statut
+                  Statut <span class="small text-muted" aria-hidden="true">{{ sortMarker('statut') }}</span>
                 </button>
               </th>
-              <th>
+              <th :aria-sort="ariaSortFor('date')">
                 <button type="button" class="btn btn-link btn-sm p-0 fw-semibold text-decoration-none" @click="toggleSort('date')">
-                  Période
+                  Période <span class="small text-muted" aria-hidden="true">{{ sortMarker('date') }}</span>
                 </button>
               </th>
               <th>Fiche</th>

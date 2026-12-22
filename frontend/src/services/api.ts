@@ -232,6 +232,11 @@ export function clearApiCredentials() {
   window.sessionStorage.removeItem(studentLoginStorageKey)
 }
 
+export function isServiceUnavailableError(reason: unknown): boolean {
+  if (!(reason instanceof Error)) return false
+  return reason.message.includes('Service momentanément indisponible')
+}
+
 export async function getDashboard(): Promise<Dashboard> {
   const response = await fetch(`${apiUrl}/dashboard`)
   if (!response.ok) throw new Error('Le tableau de bord est indisponible.')

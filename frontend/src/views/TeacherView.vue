@@ -360,6 +360,7 @@ function disconnect() {
     :user-label="profile ? `${profile.prenoms} ${profile.nom}` : 'EN'"
     :user-subtitle="profile ? `${profile.prenoms} ${profile.nom}` : 'Connexion requise'"
     search-placeholder="Rechercher dans mon espace"
+    :show-search="false"
     :show-navigation="authenticated"
     logout-to="/enseignant"
     @logout="disconnect"

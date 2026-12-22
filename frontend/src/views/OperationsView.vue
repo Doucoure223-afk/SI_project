@@ -3,7 +3,7 @@ import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 </script>
 
 <template>
-  <SkyLearnLayout role-label="Opérations" user-label="OP" user-subtitle="Workflows métier">
+  <SkyLearnLayout role-label="Opérations" user-label="OP" user-subtitle="Workflows métier" :show-search="false">
     <nav style="--bs-breadcrumb-divider: '>'" aria-label="breadcrumb">
       <ol class="breadcrumb">
         <li class="breadcrumb-item"><RouterLink to="/">Accueil</RouterLink></li>

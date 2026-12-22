@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { askConfirmation } from '../utils/feedback'
+import { askConfirmation, askInput } from '../utils/feedback'
 import {
   departmentWorkflowApi,
   departmentAnnouncementApi,
@@ -472,21 +472,43 @@ function uploadGrades() {
   )
 }
 
-function decideSubmission(submission: GradeSubmission, decision: 'VALIDER' | 'REJETER') {
-  const comment = decision === 'REJETER' ? window.prompt('Motif du rejet (obligatoire)') : ''
-  if (decision === 'REJETER' && !comment?.trim()) return
-  void perform(
-    () => departmentWorkflowApi.decideSubmission(props.departmentId, submission.id, decision, comment ?? ''),
+async function decideSubmission(submission: GradeSubmission, decision: 'VALIDER' | 'REJETER') {
+  let comment = ''
+  if (decision === 'REJETER') {
+    const prompted = await askInput({
+      title: 'Rejeter la soumission de notes',
+      message: 'Indiquez le motif du rejet afin d’orienter la correction du dépôt.',
+      label: 'Motif du rejet (obligatoire)',
+      placeholder: 'Ex. Colonnes incomplètes ou notes hors barème',
+      confirmLabel: 'Confirmer le rejet',
+      tone: 'danger',
+      required: true,
+    })
+    if (!prompted?.trim()) return
+    comment = prompted.trim()
+  }
+  await perform(
+    () => departmentWorkflowApi.decideSubmission(props.departmentId, submission.id, decision, comment),
     decision === 'VALIDER' ? 'Soumission validée et historisée.' : 'Soumission rejetée et historisée.',
   )
 }
 
-function decideTeacherGradeSubmission(submission: TeacherGradeSubmission, decision: 'VALIDER' | 'RETOURNER') {
-  const comment = decision === 'RETOURNER'
-    ? window.prompt('Motif du retour (obligatoire)')?.trim() ?? ''
-    : ''
-  if (decision === 'RETOURNER' && !comment) return
-  void perform(
+async function decideTeacherGradeSubmission(submission: TeacherGradeSubmission, decision: 'VALIDER' | 'RETOURNER') {
+  let comment = ''
+  if (decision === 'RETOURNER') {
+    const prompted = await askInput({
+      title: 'Retourner la soumission à l’enseignant',
+      message: 'Précisez les corrections attendues avant une nouvelle soumission.',
+      label: 'Motif du retour (obligatoire)',
+      placeholder: 'Ex. Vérifier les absences justifiées sur le groupe 1',
+      confirmLabel: 'Retourner les notes',
+      tone: 'warning',
+      required: true,
+    })
+    if (!prompted?.trim()) return
+    comment = prompted.trim()
+  }
+  await perform(
     () => departmentWorkflowApi.decideTeacherSubmission(props.departmentId, submission.id, decision, comment),
     decision === 'VALIDER' ? 'Notes enseignant validées.' : 'Notes retournées à l’enseignant.',
   )
@@ -592,16 +614,23 @@ function publishSession(session: PlannedSession, status: 'CONFIRMEE' | 'PUBLIEE'
   )
 }
 
-function updateRequest(request: DepartmentRequest) {
+async function updateRequest(request: DepartmentRequest) {
   const nextStatus = requestStatuses[request.id]
   if (!nextStatus || nextStatus === request.statut_courant) return
-  const reason = window.prompt('Motif du changement de statut')
+  const reason = await askInput({
+    title: 'Changer le statut de la demande',
+    message: `Demande ${request.reference_unique} (« ${request.objet} ») → ${nextStatus}.`,
+    label: 'Motif du changement de statut (obligatoire)',
+    placeholder: 'Ex. Pièce justificative vérifiée',
+    confirmLabel: 'Appliquer le statut',
+    required: true,
+  })
   if (!reason?.trim()) {
     requestStatuses[request.id] = request.statut_courant
     return
   }
-  void perform(
-    () => departmentWorkflowApi.changeRequestStatus(props.departmentId, request.id, nextStatus, reason),
+  await perform(
+    () => departmentWorkflowApi.changeRequestStatus(props.departmentId, request.id, nextStatus, reason.trim()),
     `Demande ${request.reference_unique} (« ${request.objet} ») passée à ${nextStatus}. Notification envoyée à l’étudiant.`,
   )
 }

@@ -10,6 +10,7 @@ import StateNotice from '../components/ui/StateNotice.vue'
     :roles="['ADMIN']"
     user-label="AD"
     user-subtitle="Préparation des imports historiques"
+    :show-search="false"
   >
     <template #navigation="{ closeSidebar }">
       <li><RouterLink to="/" @click="closeSidebar"><i class="fas fa-tachometer-alt" />Tableau de bord</RouterLink></li>
