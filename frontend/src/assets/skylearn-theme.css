@@ -268,13 +268,19 @@ a:hover {
 
 #top-navbar .toggle-btn {
   cursor: pointer;
-  padding: 0.2rem 0.5rem;
-  color: #555;
-  display: none;
+  padding: 0.35rem 0.65rem;
+  color: var(--eni-navy-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--eni-radius-sm);
+  border: 1px solid var(--eni-border);
+  background: var(--eni-surface);
 }
 
 #top-navbar .toggle-btn:hover {
-  background-color: #fff;
+  background-color: #f1f5f9;
+  border-color: var(--eni-navy);
 }
 
 #top-navbar .form-header {
