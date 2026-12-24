@@ -98,7 +98,7 @@ const handoverError = ref('')
 const selectedHandoverTeacher = computed(() =>
   mandatesState.value.eligibleTeachers.find((t) => t.id === handoverForm.value.teacherId) ?? null,
 )
-const adminSection = ref<'all' | 'accounts' | 'audit' | 'announcements' | 'referentiel'>('accounts')
+const adminSection = ref<'all' | 'accounts' | 'records' | 'iam' | 'audit' | 'announcements' | 'referentiel'>('accounts')
 const iamRefreshKey = ref(0)
 const showTokenReset = ref(false)
 const tokenResetForm = ref({ token: '', newPassword: '' })
@@ -563,17 +563,19 @@ onMounted(async () => {
     </section>
 
     <div v-if="authenticated" class="eni-section-tabs" role="tablist" aria-label="Filtrer les sections d’administration">
-      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'all' }" @click="adminSection = 'all'">Vue complète</button>
-      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'accounts' }" @click="adminSection = 'accounts'">Comptes &amp; Rôles</button>
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'accounts' }" @click="adminSection = 'accounts'">Comptes &amp; Passation</button>
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'records' }" @click="adminSection = 'records'">Dossiers étudiants</button>
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'iam' }" @click="adminSection = 'iam'">Rôles &amp; IAM</button>
       <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'audit' }" @click="adminSection = 'audit'">Journal d’audit</button>
       <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'announcements' }" @click="adminSection = 'announcements'">Annonces</button>
       <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'referentiel' }" @click="adminSection = 'referentiel'">Référentiel ({{ resources.length }})</button>
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'all' }" @click="adminSection = 'all'">Vue complète</button>
     </div>
 
     <p v-if="authenticated && error" class="alert alert-danger py-2">{{ error }}</p>
 
     <div v-if="authenticated" class="row g-3">
-      <div v-if="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
+      <div v-if="adminSection === 'all' || adminSection === 'iam'" class="col-12">
         <IamAdminPanel :departments="departmentHeadOptions.departments" :refresh-key="iamRefreshKey" mode="accounts" @changed="connect" />
       </div>
       <div v-if="adminSection === 'audit'" class="col-12">
@@ -614,7 +616,7 @@ onMounted(async () => {
           </div>
         </form>
       </div>
-      <div v-show="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
+      <div v-show="adminSection === 'all' || adminSection === 'records'" class="col-12">
         <section class="sky-panel">
           <h2 class="h5">Dossiers étudiants (Recherche &amp; Création anti-doublon)</h2>
           <p class="small text-muted">

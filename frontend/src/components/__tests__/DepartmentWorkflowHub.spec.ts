@@ -42,6 +42,52 @@ function mockWorkflowApi() {
         gradeSubmissionsPending: 2,
       })
     }
+    if (url.includes('/notes')) {
+      return response([
+        {
+          id: 'note-1',
+          valeur: 15.5,
+          statut_note: 'VALIDEE',
+          source_saisie: 'PORTAIL_ENSEIGNANT',
+          date_saisie: '2026-12-01T10:00:00Z',
+          matricule: 'ENI-2026-001',
+          nom: 'Traoré',
+          prenoms: 'Aminata',
+          class_code: 'L2',
+          class_label: 'Licence 2',
+          teacher_id: 't-1',
+          teacher: 'Diallo Moussa',
+          evaluation_id: 'ev-1',
+          evaluation_label: 'Devoir 1',
+          bareme: 20,
+          session: 'NORMALE',
+          evaluation_type: 'Devoir',
+          course_code: 'EC-BDD',
+          course_label: 'Bases de données',
+        },
+        {
+          id: 'note-2',
+          valeur: 11,
+          statut_note: 'BROUILLON',
+          source_saisie: 'IMPORT_CSV',
+          date_saisie: '2026-12-01T11:00:00Z',
+          matricule: 'ENI-2026-002',
+          nom: 'Koné',
+          prenoms: 'Issa',
+          class_code: 'L3',
+          class_label: 'Licence 3',
+          teacher_id: 't-2',
+          teacher: 'Coulibaly Awa',
+          evaluation_id: 'ev-2',
+          evaluation_label: 'TP 1',
+          bareme: 20,
+          session: 'NORMALE',
+          evaluation_type: 'TP',
+          course_code: 'EC-WEB',
+          course_label: 'Web',
+        },
+      ])
+    }
     return response({})
   })
 }
@@ -63,20 +109,50 @@ describe('DepartmentWorkflowHub', () => {
     await wrapper.setProps({ activeModule: 'campaigns' })
 
     expect(wrapper.text()).toContain('Créer une campagne de notes')
-    expect(wrapper.text()).toContain('Préparer une évaluation')
     expect(wrapper.text()).toContain('Aucune campagne.')
+    expect(wrapper.text()).not.toContain('Préparer une évaluation')
+
+    await wrapper.setProps({ activeModule: 'evaluations' })
+    expect(wrapper.text()).toContain('Préparer une évaluation')
+    expect(wrapper.text()).toContain('Autoriser une correction temporaire')
+
+    await wrapper.setProps({ activeModule: 'grades' })
+    await flushPromises()
+    expect(wrapper.text()).toContain('2 note(s) affichée(s) sur 2')
+    expect(wrapper.text()).toContain('Traoré Aminata')
+    expect(wrapper.text()).toContain('Koné Issa')
+
+    const classSelect = wrapper.findAll('select').find((s) => s.text().includes('L2'))!
+    await classSelect.setValue('L2')
+    expect(wrapper.text()).toContain('1 note(s) affichée(s) sur 2')
+    expect(wrapper.text()).not.toContain('Koné Issa')
   })
 
-  it('opens the deliberations and appeals workspace', async () => {
+  it('separates deliberations, appeals, and retakes and shows grade policy in an on-demand dialog', async () => {
     vi.stubGlobal('fetch', fetchMock)
     mockWorkflowApi()
     const wrapper = mount(DepartmentWorkflowHub, { props: { departmentId: 'dept-1', activeModule: 'deliberations' } })
     await flushPromises()
 
+    expect(wrapper.text()).toContain('Délibérations effectuées')
     expect(wrapper.text()).toContain('Préparer la délibération')
     expect(wrapper.text()).toContain('Coefficients de la maquette')
-    expect(wrapper.text()).toContain('Réclamations étudiantes')
-    expect(wrapper.text()).toContain('Programmer le rattrapage')
+    expect(wrapper.text()).not.toContain('Le MCC vaut 40 % du TP')
+    expect(wrapper.text()).not.toContain('Aucune réclamation enregistrée.')
+
+    await wrapper.findAll('button').find((b) => b.text().includes('Politique des notes'))!.trigger('click')
+    expect(wrapper.get('[role="dialog"]').text()).toContain('Le MCC vaut 40 % du TP')
+    await wrapper.findAll('[role="dialog"] button').find((b) => b.text() === 'Fermer')!.trigger('click')
+
+    await wrapper.findAll('button').find((b) => b.text().includes('Programmer les rattrapages'))!.trigger('click')
+    expect(wrapper.emitted('update:activeModule')?.[0]).toEqual(['retakes'])
+
+    await wrapper.setProps({ activeModule: 'appeals' })
+    expect(wrapper.text()).toContain('Aucune réclamation enregistrée.')
+
+    await wrapper.setProps({ activeModule: 'retakes' })
+    expect(wrapper.text()).toContain('Programmer une session de rattrapage')
+    expect(wrapper.text()).toContain('Sessions de rattrapage programmées')
   })
 
   it('shows live report metrics from the department API', async () => {

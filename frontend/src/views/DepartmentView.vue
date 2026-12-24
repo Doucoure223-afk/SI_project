@@ -28,20 +28,37 @@ import {
   type AssignmentInput,
 } from '../services/api'
 
-type DepartmentWorkflowModule = 'campaigns' | 'validation' | 'deliberations' | 'planning' | 'announcements' | 'requests' | 'reports'
+type DepartmentWorkflowModule =
+  | 'campaigns'
+  | 'evaluations'
+  | 'grades'
+  | 'validation'
+  | 'deliberations'
+  | 'appeals'
+  | 'retakes'
+  | 'planning'
+  | 'announcements'
+  | 'requests'
+  | 'reports'
 
 const route = useRoute()
 const router = useRouter()
 const WORKFLOW_MODULES: readonly DepartmentWorkflowModule[] = [
   'campaigns',
+  'evaluations',
+  'grades',
   'validation',
   'deliberations',
+  'appeals',
+  'retakes',
   'planning',
   'announcements',
   'requests',
   'reports',
 ]
 type DepartmentSection = 'dashboard' | 'assignments' | 'enrollment' | DepartmentWorkflowModule
+const campaignsMenuOpen = ref(false)
+const deliberationsMenuOpen = ref(false)
 
 const departments = ref<Department[]>([])
 const selectedDepartment = ref('')
@@ -120,8 +137,18 @@ function applySectionFromQuery(sectionParam: unknown) {
   }
   if ((WORKFLOW_MODULES as readonly string[]).includes(sectionParam)) {
     const mod = sectionParam as DepartmentWorkflowModule
-    activeSidebarItem.value = mod
-    activeWorkflowModule.value = mod
+    selectWorkflowModule(mod)
+  }
+}
+
+function selectWorkflowModule(mod: DepartmentWorkflowModule) {
+  activeSidebarItem.value = mod
+  activeWorkflowModule.value = mod
+  if (mod === 'campaigns' || mod === 'evaluations' || mod === 'grades') {
+    campaignsMenuOpen.value = true
+  }
+  if (mod === 'deliberations' || mod === 'appeals' || mod === 'retakes') {
+    deliberationsMenuOpen.value = true
   }
 }
 
@@ -417,20 +444,70 @@ onMounted(async () => {
           <i class="fas fa-user-graduate" />Scolarité
         </a>
       </li>
-      <li :class="{ active: activeSidebarItem === 'campaigns' }">
-        <a href="#department-workflow-panel" @click.prevent="activeSidebarItem = 'campaigns'; activeWorkflowModule = 'campaigns'; closeSidebar()">
-          <i class="fas fa-clipboard-list" />Campagnes de notes
-        </a>
+      <li>
+        <button
+          type="button"
+          class="sky-nav-group-toggle"
+          :class="{ 'is-active': activeSidebarItem === 'campaigns' || activeSidebarItem === 'evaluations' || activeSidebarItem === 'grades' }"
+          :aria-expanded="campaignsMenuOpen"
+          aria-controls="campaigns-submenu"
+          @click="campaignsMenuOpen = !campaignsMenuOpen"
+        >
+          <span><i class="fas fa-clipboard-list" aria-hidden="true" />Campagnes &amp; notes</span>
+          <i class="fas" :class="campaignsMenuOpen ? 'fa-chevron-up' : 'fa-chevron-down'" aria-hidden="true" />
+        </button>
+        <ul v-show="campaignsMenuOpen" id="campaigns-submenu" class="sky-nav-submenu">
+          <li :class="{ active: activeSidebarItem === 'campaigns' }">
+            <a href="#department-workflow-panel" @click.prevent="selectWorkflowModule('campaigns'); closeSidebar()">
+              <i class="fas fa-calendar-check" aria-hidden="true" />Campagnes de notes
+            </a>
+          </li>
+          <li :class="{ active: activeSidebarItem === 'evaluations' }">
+            <a href="#department-workflow-panel" @click.prevent="selectWorkflowModule('evaluations'); closeSidebar()">
+              <i class="fas fa-file-signature" aria-hidden="true" />Évaluations &amp; autorisations
+            </a>
+          </li>
+          <li :class="{ active: activeSidebarItem === 'grades' }">
+            <a href="#department-workflow-panel" @click.prevent="selectWorkflowModule('grades'); closeSidebar()">
+              <i class="fas fa-table" aria-hidden="true" />Consultation des notes
+            </a>
+          </li>
+        </ul>
       </li>
       <li :class="{ active: activeSidebarItem === 'validation' }">
-        <a href="#department-workflow-panel" @click.prevent="activeSidebarItem = 'validation'; activeWorkflowModule = 'validation'; closeSidebar()">
+        <a href="#department-workflow-panel" @click.prevent="selectWorkflowModule('validation'); closeSidebar()">
           <i class="fas fa-check-double" />Validation académique
         </a>
       </li>
-      <li :class="{ active: activeSidebarItem === 'deliberations' }">
-        <a href="#department-workflow-panel" @click.prevent="activeSidebarItem = 'deliberations'; activeWorkflowModule = 'deliberations'; closeSidebar()">
-          <i class="fas fa-graduation-cap" />Délibérations et réclamations
-        </a>
+      <li>
+        <button
+          type="button"
+          class="sky-nav-group-toggle"
+          :class="{ 'is-active': activeSidebarItem === 'deliberations' || activeSidebarItem === 'appeals' || activeSidebarItem === 'retakes' }"
+          :aria-expanded="deliberationsMenuOpen"
+          aria-controls="deliberations-submenu"
+          @click="deliberationsMenuOpen = !deliberationsMenuOpen"
+        >
+          <span><i class="fas fa-graduation-cap" aria-hidden="true" />Délibérations &amp; réclamations</span>
+          <i class="fas" :class="deliberationsMenuOpen ? 'fa-chevron-up' : 'fa-chevron-down'" aria-hidden="true" />
+        </button>
+        <ul v-show="deliberationsMenuOpen" id="deliberations-submenu" class="sky-nav-submenu">
+          <li :class="{ active: activeSidebarItem === 'deliberations' }">
+            <a href="#department-workflow-panel" @click.prevent="selectWorkflowModule('deliberations'); closeSidebar()">
+              <i class="fas fa-list-check" aria-hidden="true" />Délibérations
+            </a>
+          </li>
+          <li :class="{ active: activeSidebarItem === 'appeals' }">
+            <a href="#department-workflow-panel" @click.prevent="selectWorkflowModule('appeals'); closeSidebar()">
+              <i class="fas fa-exclamation-circle" aria-hidden="true" />Réclamations étudiantes
+            </a>
+          </li>
+          <li :class="{ active: activeSidebarItem === 'retakes' }">
+            <a href="#department-workflow-panel" @click.prevent="selectWorkflowModule('retakes'); closeSidebar()">
+              <i class="fas fa-calendar-plus" aria-hidden="true" />Programmation des rattrapages
+            </a>
+          </li>
+        </ul>
       </li>
       <li :class="{ active: activeSidebarItem === 'planning' }">
         <a href="#department-workflow-panel" @click.prevent="activeSidebarItem = 'planning'; activeWorkflowModule = 'planning'; closeSidebar()">
@@ -597,6 +674,7 @@ onMounted(async () => {
       <DepartmentWorkflowHub
         v-model:active-module="activeWorkflowModule"
         :department-id="selectedDepartment"
+        @update:active-module="(mod) => { if (mod) selectWorkflowModule(mod) }"
         @close="activeSidebarItem = 'dashboard'"
       />
 

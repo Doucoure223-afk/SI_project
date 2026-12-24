@@ -75,5 +75,8 @@ describe('AdministrationView', () => {
       initialPassword: 'Nouveau-secret-valide-2026!',
     })
     expect(wrapper.text()).toContain('Mot de passe réinitialisé')
+
+    await wrapper.findAll('[role="tab"], .eni-section-tab').find((b) => b.text().includes('Dossiers étudiants'))!.trigger('click')
+    expect(wrapper.text()).toContain('Dossiers étudiants (Recherche & Création anti-doublon)')
   })
 })

@@ -218,4 +218,27 @@ describe('DepartmentView', () => {
     expect(expiredWrapper.text()).toContain('Votre session a expiré')
     expect(window.sessionStorage.getItem('eniabt.api.authorization')).toBeNull()
   })
+
+  it('expands the deliberations submenu in the sidebar and switches between deliberations, appeals, and retakes', async () => {
+    mockDepartmentApi()
+    const wrapper = mountView()
+    await flushPromises()
+    await signIn(wrapper)
+
+    const toggle = wrapper.get('button[aria-controls="deliberations-submenu"]')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+
+    const appealsLink = wrapper.findAll('#deliberations-submenu a').find((a) => a.text().includes('Réclamations étudiantes'))
+    expect(appealsLink).toBeDefined()
+    await appealsLink!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Aucune réclamation enregistrée.')
+
+    const retakesLink = wrapper.findAll('#deliberations-submenu a').find((a) => a.text().includes('Programmation des rattrapages'))
+    await retakesLink!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Programmer une session de rattrapage')
+  })
 })

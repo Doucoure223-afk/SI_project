@@ -223,6 +223,61 @@ public class DepartmentWorkflowController {
         """, departmentId);
   }
 
+  @GetMapping("/notes")
+  public List<Map<String, Object>> grades(
+      @PathVariable UUID departmentId,
+      @RequestParam(required = false) String classCode,
+      @RequestParam(required = false) UUID teacherId,
+      @RequestParam(required = false) UUID evaluationId,
+      @RequestParam(required = false) String status,
+      Authentication authentication) {
+    verifyDepartmentAccess(departmentId, authentication);
+    StringBuilder sql = new StringBuilder("""
+        select n.id, n.valeur, n.statut_note, n.source_saisie, n.date_saisie,
+               et.matricule, et.nom, et.prenoms,
+               c.code as class_code, c.libelle as class_label,
+               ens.id as teacher_id, ens.nom || ' ' || ens.prenoms as teacher,
+               ev.id as evaluation_id, ev.libelle as evaluation_label, ev.bareme, ev.session,
+               te.libelle as evaluation_type,
+               ec.code_ec as course_code, ec.intitule as course_label
+        from note n
+        join inscription_ec iec on iec.id = n.inscription_ec_id
+        join inscription_pedagogique ip on ip.id = iec.inscription_id
+        join etudiant et on et.id = ip.etudiant_id
+        join evaluation ev on ev.id = n.evaluation_id
+        join type_evaluation te on te.id = ev.type_evaluation_id
+        join affectation_enseignement ae on ae.id = ev.affectation_id
+        join enseignant ens on ens.id = ae.enseignant_id
+        join ue_element ue on ue.id = ae.ue_element_id
+        join element_constitutif ec on ec.id = ue.ec_id
+        join programme_ue pu on pu.id = ue.programme_ue_id
+        join programme_pedagogique p on p.id = pu.programme_id
+        join classe c on c.id = p.classe_id
+        join filiere f on f.id = p.filiere_id
+        where f.departement_id = ?
+        """);
+    List<Object> params = new ArrayList<>();
+    params.add(departmentId);
+    if (classCode != null && !classCode.isBlank()) {
+      sql.append(" and c.code = ?");
+      params.add(classCode.trim());
+    }
+    if (teacherId != null) {
+      sql.append(" and ens.id = ?");
+      params.add(teacherId);
+    }
+    if (evaluationId != null) {
+      sql.append(" and ev.id = ?");
+      params.add(evaluationId);
+    }
+    if (status != null && !status.isBlank()) {
+      sql.append(" and n.statut_note = ?");
+      params.add(status.trim().toUpperCase(Locale.ROOT));
+    }
+    sql.append(" order by c.code, ev.date_evaluation desc, et.nom, et.prenoms limit 500");
+    return jdbc.queryForList(sql.toString(), params.toArray());
+  }
+
   @PostMapping("/evaluations")
   @Transactional
   public Map<String, Object> createEvaluation(

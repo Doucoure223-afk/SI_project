@@ -1043,7 +1043,44 @@ select.form-select::picker-icon {
 
 @media (prefers-reduced-motion: reduce) {
   .edit-dialog,
-  .eni-modal-dialog {
+  .eni-modal-dialog,
+  .eni-toast-item {
     animation: none;
   }
+}
+
+.sky-nav-group-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.65rem 1.25rem;
+  border: 0;
+  background: transparent;
+  color: #334155;
+  font-size: 0.92rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.sky-nav-group-toggle:hover,
+.sky-nav-group-toggle.is-active {
+  background-color: #f1f5f9;
+  color: var(--eni-navy-strong);
+}
+
+.sky-nav-submenu {
+  list-style: none;
+  margin: 0;
+  padding: 0.15rem 0 0.35rem 1.25rem;
+  background: #f8fafc;
+  border-left: 2px solid var(--eni-border);
+}
+
+.sky-nav-submenu li a {
+  padding: 0.45rem 1rem !important;
+  font-size: 0.86rem !important;
 }

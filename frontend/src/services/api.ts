@@ -778,6 +778,28 @@ export type ManagedAnnouncement = {
   date_fin: string | null
 }
 
+export type DepartmentGradeEntry = {
+  id: string
+  valeur: number
+  statut_note: string
+  source_saisie: string
+  date_saisie: string
+  matricule: string
+  nom: string
+  prenoms: string
+  class_code: string
+  class_label: string
+  teacher_id: string
+  teacher: string
+  evaluation_id: string
+  evaluation_label: string
+  bareme: number
+  session: string
+  evaluation_type: string
+  course_code: string
+  course_label: string
+}
+
 export const departmentWorkflowApi = {
   references: (id: string) => request<WorkflowReferences>(`/departements/${id}/workflows/references`),
   campaigns: (id: string) => request<GradeCampaign[]>(`/departements/${id}/campagnes`),
@@ -788,6 +810,15 @@ export const departmentWorkflowApi = {
   changeCampaignStatus: (id: string, campaignId: string, status: string) =>
     request<{ id: string; label?: string; status: string }>(`/departements/${id}/campagnes/${campaignId}/statut`, { method: 'PUT', body: JSON.stringify({ status }) }),
   evaluations: (id: string) => request<DepartmentEvaluation[]>(`/departements/${id}/evaluations`),
+  grades: (id: string, params?: { classCode?: string; teacherId?: string; evaluationId?: string; status?: string }) => {
+    const query = new URLSearchParams()
+    if (params?.classCode) query.set('classCode', params.classCode)
+    if (params?.teacherId) query.set('teacherId', params.teacherId)
+    if (params?.evaluationId) query.set('evaluationId', params.evaluationId)
+    if (params?.status) query.set('status', params.status)
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return request<DepartmentGradeEntry[]>(`/departements/${id}/notes${suffix}`)
+  },
   createEvaluation: (id: string, input: { assignmentId: string; typeId: string; title: string; date: string; scale: number; session: string }) =>
     request<{ id: string; status: string }>(`/departements/${id}/evaluations`, { method: 'POST', body: JSON.stringify(input) }),
   importGrades: async (id: string, evaluationId: string, campaignId: string, file: File) => {
