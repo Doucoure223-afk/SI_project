@@ -50,6 +50,27 @@ const auditPage = ref(0)
 const auditFilters = ref({ q: '', action: '', objetType: '' })
 const loadingAudit = ref(false)
 
+const PERMISSION_LABELS: Record<string, string> = {
+  IAM_USERS_READ: 'Consulter les comptes utilisateurs et leur détail',
+  IAM_USERS_WRITE: 'Créer et modifier les comptes et statuts utilisateurs',
+  IAM_ROLES_MANAGE: 'Attribuer ou retirer des rôles et mandats départementaux',
+  IAM_PASSWORD_RESET: 'Déclencher une réinitialisation sécurisée de mot de passe',
+  IAM_AUDIT_READ: 'Consulter le journal d’audit système',
+  ADMIN_REFERENTIEL_WRITE: 'Administrer les référentiels techniques et annonces',
+  DEPT_PILOTAGE_READ: 'Consulter les effectifs et la progression départementale',
+  DEPT_PROGRAMMES_WRITE: 'Gérer les maquettes, affectations et inscriptions du département',
+  DEPT_GRADES_VERIFY: 'Vérifier, valider les notes et préparer les délibérations',
+  DEPT_RESULTS_PUBLISH: 'Publier officiellement les résultats délibérés du département',
+  TEACHER_COURSES_READ: 'Consulter ses enseignements et listes d’inscrits',
+  TEACHER_GRADES_SUBMIT: 'Saisir, importer en brouillon et soumettre ses notes',
+  STUDENT_SCOLARITE_READ: 'Consulter son dossier, ses inscriptions et résultats publiés',
+  STUDENT_REQUESTS_WRITE: 'Déposer des demandes et réclamations étudiantes',
+}
+
+function permissionLabel(perm: { code: string; libelle?: string | null }): string {
+  return perm.libelle?.trim() || PERMISSION_LABELS[perm.code] || perm.code
+}
+
 async function loadUsers() {
   loadingUsers.value = true
   error.value = ''
@@ -416,7 +437,16 @@ watch(
               <div class="small text-muted">
                 <strong>Permissions :</strong>
                 <span v-if="!selectedDetail.permissions.length">Aucune</span>
-                <span v-else>{{ selectedDetail.permissions.map((p) => p.code).join(', ') }}</span>
+                <div v-else class="d-flex flex-wrap gap-1 mt-1">
+                  <span
+                    v-for="p in selectedDetail.permissions"
+                    :key="p.code"
+                    class="badge text-bg-light border text-dark fw-normal text-wrap text-start"
+                    :title="p.code"
+                  >
+                    {{ permissionLabel(p) }}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
@@ -491,8 +521,23 @@ watch(
                 <thead><tr><th>Rôle</th><th>Permissions associées</th></tr></thead>
                 <tbody>
                   <tr v-for="r in rolesCatalog" :key="r.code">
-                    <td><strong>{{ r.code }}</strong><div class="small text-muted">{{ r.libelle }}</div></td>
-                    <td class="small">{{ r.permissions.map((p) => p.code).join(', ') || '—' }}</td>
+                    <td>
+                      <strong>{{ r.libelle }}</strong>
+                      <div class="small text-muted">{{ r.code }}</div>
+                    </td>
+                    <td class="small">
+                      <div v-if="r.permissions.length" class="d-flex flex-wrap gap-1">
+                        <span
+                          v-for="p in r.permissions"
+                          :key="p.code"
+                          class="badge text-bg-light border text-dark fw-normal text-wrap text-start"
+                          :title="p.code"
+                        >
+                          {{ permissionLabel(p) }}
+                        </span>
+                      </div>
+                      <span v-else>—</span>
+                    </td>
                   </tr>
                 </tbody>
               </table>

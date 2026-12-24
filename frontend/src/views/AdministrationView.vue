@@ -469,7 +469,25 @@ onMounted(async () => {
     @logout="disconnect"
   >
     <template #navigation="{ closeSidebar }">
-      <li class="active"><RouterLink to="/administration" @click="closeSidebar"><i class="fas fa-user-tie" aria-hidden="true" />Administration</RouterLink></li>
+      <li :class="{ active: adminSection === 'accounts' }">
+        <a href="#admin-section" @click.prevent="adminSection = 'accounts'; closeSidebar()"><i class="fas fa-user-plus" aria-hidden="true" />Comptes &amp; Passation</a>
+      </li>
+      <li :class="{ active: adminSection === 'records' }">
+        <a href="#admin-section" @click.prevent="adminSection = 'records'; closeSidebar()"><i class="fas fa-id-card" aria-hidden="true" />Dossiers étudiants</a>
+      </li>
+      <li :class="{ active: adminSection === 'iam' }">
+        <a href="#admin-section" @click.prevent="adminSection = 'iam'; closeSidebar()"><i class="fas fa-user-shield" aria-hidden="true" />Rôles &amp; IAM</a>
+      </li>
+      <li :class="{ active: adminSection === 'audit' }">
+        <a href="#admin-section" @click.prevent="adminSection = 'audit'; closeSidebar()"><i class="fas fa-history" aria-hidden="true" />Journal d’audit</a>
+      </li>
+      <li :class="{ active: adminSection === 'announcements' }">
+        <a href="#admin-section" @click.prevent="adminSection = 'announcements'; closeSidebar()"><i class="fas fa-bullhorn" aria-hidden="true" />Annonces</a>
+      </li>
+      <li :class="{ active: adminSection === 'referentiel' }">
+        <a href="#admin-section" @click.prevent="adminSection = 'referentiel'; closeSidebar()"><i class="fas fa-database" aria-hidden="true" />Référentiel ({{ resources.length }})</a>
+      </li>
+      <p class="others-label">Navigation transverse</p>
       <li><RouterLink to="/administration/imports-historiques" @click="closeSidebar"><i class="fas fa-file-import" aria-hidden="true" />Imports historiques</RouterLink></li>
       <li><RouterLink to="/" @click="closeSidebar"><i class="fas fa-tachometer-alt" aria-hidden="true" />Espace départemental</RouterLink></li>
     </template>

@@ -854,15 +854,19 @@ select.form-select::picker-icon {
 }
 
 .eni-section-tabs {
+  position: sticky;
+  top: calc(var(--sky-topbar-height) + 8px);
+  z-index: 25;
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
   margin-bottom: 1rem;
-  padding: 0.45rem;
-  background: var(--eni-surface);
+  padding: 0.5rem;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
   border: 1px solid var(--eni-border);
   border-radius: var(--eni-radius);
-  box-shadow: var(--eni-shadow-sm);
+  box-shadow: var(--eni-shadow-md);
 }
 
 .eni-section-tab {
