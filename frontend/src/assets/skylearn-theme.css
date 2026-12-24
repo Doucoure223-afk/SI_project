@@ -130,8 +130,9 @@ a:hover {
   position: relative;
 }
 
-#side-nav .top-side .desktop-hide {
-  display: none;
+#side-nav .top-side .desktop-hide,
+#side-nav .top-side .sidebar-collapse-wrap {
+  display: block;
 }
 
 #side-nav .top-side .toggle-btn {
