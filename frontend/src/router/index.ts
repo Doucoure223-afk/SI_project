@@ -43,6 +43,11 @@ const router = createRouter({
       name: 'teacher',
       component: () => import('../views/TeacherView.vue'),
     },
+    {
+      path: '/:pathMatch(.*)*',
+      name: 'not-found',
+      component: () => import('../views/NotFoundView.vue'),
+    },
   ],
 })
 

@@ -90,11 +90,11 @@ public class SecurityConfiguration {
             .requestMatchers("/api/enseignants/me/**").hasAuthority("ENSEIGNANT")
             .requestMatchers("/api/departements/**").hasAnyAuthority("ADMIN", "RESPONSABLE_DEPARTEMENT")
             .requestMatchers("/api/etudiants").hasAuthority("ADMIN")
-            .requestMatchers("/api/referentiel/departements").permitAll()
-            .requestMatchers("/api/**", "/actuator/health", "/swagger-ui/**", "/swagger-ui.html", "/api-docs/**").permitAll()
+            .requestMatchers("/api/referentiel/departements", "/actuator/health").permitAll()
+            .requestMatchers("/api/dashboard", "/api/agenda", "/api/referentiel/programmes").authenticated()
             .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
             .requestMatchers("/error").permitAll()
-            .anyRequest().denyAll());
+            .anyRequest().authenticated());
     if (requireHttps) http.redirectToHttps(Customizer.withDefaults());
     return http.build();
   }

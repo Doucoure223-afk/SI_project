@@ -10,7 +10,7 @@ import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
 import PortalMismatchBanner from '../components/ui/PortalMismatchBanner.vue'
 import DepartmentWorkflowHub from '../components/DepartmentWorkflowHub.vue'
 import DepartmentEnrollmentHub from '../components/DepartmentEnrollmentHub.vue'
-import { formatDateFr } from '../utils/formatters'
+import { formatDateFr, formatDutyLabel } from '../utils/formatters'
 import { resolvePortalMismatch, type PortalMismatchInfo } from '../utils/portalAuth'
 import {
   authApi,
@@ -965,13 +965,11 @@ onMounted(async () => {
                   <strong>{{ assignment.course_code }}</strong>
                   <div class="small text-muted">{{ assignment.course_label }}</div>
                 </td>
-                <td>{{ assignment.duty }}</td>
+                <td>{{ formatDutyLabel(assignment.duty) }}</td>
                 <td>{{ formatDateFr(assignment.valid_from) }}</td>
                 <td>{{ assignment.valid_until ? formatDateFr(assignment.valid_until) : 'Sans échéance' }}</td>
                 <td>
-                  <span class="status-badge" :class="{ 'status-active': assignment.status === 'ACTIVE' }">
-                    {{ assignment.status }}
-                  </span>
+                  <StatusBadge :status="assignment.status" />
                 </td>
               </tr>
               <tr v-if="!assignments.length">
@@ -1035,7 +1033,7 @@ onMounted(async () => {
             <select v-model="programmeForm.status" class="form-select">
               <option value="BROUILLON">Brouillon</option>
               <option value="INACTIF">Inactif</option>
-              <option v-if="references?.canActivatePrograms" value="ACTIF">Actif · habilitation administrateur</option>
+              <option v-if="references?.canActivatePrograms" value="ACTIF">Actif (validation administrateur requise)</option>
             </select>
           </label>
           <p class="form-hint">Un programme actif est immuable ; toute évolution doit créer une nouvelle version.</p>

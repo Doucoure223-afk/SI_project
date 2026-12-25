@@ -1,14 +1,18 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import StateNotice from '../components/ui/StateNotice.vue'
+import { restorePortalCredentials } from '../services/api'
+
+const adminLogin = computed(() => restorePortalCredentials() ?? 'AD')
 </script>
 
 <template>
   <SkyLearnLayout
     role-label="Administration"
     :roles="['ADMIN']"
-    user-label="AD"
+    :user-label="adminLogin"
     user-subtitle="Préparation des imports historiques"
     :show-search="false"
   >

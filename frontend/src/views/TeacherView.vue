@@ -7,7 +7,8 @@ import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
 import PortalMismatchBanner from '../components/ui/PortalMismatchBanner.vue'
-import { formatDateFr, formatTimeShort } from '../utils/formatters'
+import StatusBadge from '../components/ui/StatusBadge.vue'
+import { formatDateFr, formatDutyLabel, formatTimeShort } from '../utils/formatters'
 import { resolvePortalMismatch, type PortalMismatchInfo } from '../utils/portalAuth'
 import {
   clearApiCredentials,
@@ -48,12 +49,38 @@ const importFile = ref<File | null>(null)
 const importPreview = ref<Awaited<ReturnType<typeof teacherPortalApi.previewImport>> | null>(null)
 const selectedEvaluationId = ref('')
 const gradeRows = ref<TeacherGradeRow[]>([])
+const gradeSearch = ref('')
+const gradesDirty = ref(false)
 const gradeDrafts = reactive<Record<string, GradeDraft>>({})
-const view = ref<'cours' | 'planning' | 'notes' | 'notifications'>('cours')
+const TEACHER_VIEWS = ['cours', 'planning', 'notes', 'submissions', 'notifications'] as const
+type TeacherSection = (typeof TEACHER_VIEWS)[number]
+function readTeacherTabFromUrl(): TeacherSection {
+  if (typeof window === 'undefined') return 'cours'
+  const tab = new URLSearchParams(window.location.search).get('tab')
+  return TEACHER_VIEWS.includes(tab as TeacherSection) ? (tab as TeacherSection) : 'cours'
+}
+const view = ref<TeacherSection>(readTeacherTabFromUrl())
+const notesMenuOpen = ref(view.value === 'notes' || view.value === 'submissions')
 const notifications = ref<Awaited<ReturnType<typeof teacherPortalApi.notifications>>>([])
-watch(view, () => {
+watch(view, (nextView) => {
+  if (nextView === 'notes' || nextView === 'submissions') {
+    notesMenuOpen.value = true
+  }
+  if (typeof window !== 'undefined') {
+    const url = new URL(window.location.href)
+    url.searchParams.set('tab', nextView)
+    window.history.replaceState(null, '', url.toString())
+  }
   error.value = ''
   notice.value = ''
+})
+
+const filteredGradeRows = computed(() => {
+  const needle = gradeSearch.value.trim().toLocaleLowerCase('fr')
+  if (!needle) return gradeRows.value
+  return gradeRows.value.filter((row) =>
+    `${row.matricule} ${row.nom} ${row.prenoms}`.toLocaleLowerCase('fr').includes(needle),
+  )
 })
 
 const selectedEvaluation = computed(() =>
@@ -153,6 +180,7 @@ async function confirmCsvImport() {
   try {
     const res = await teacherPortalApi.confirmImport(selectedEvaluationId.value, importFile.value)
     notice.value = `Import brouillon effectué (${res.saved} note(s)). Vérifiez puis soumettez au chef de département.`
+    gradesDirty.value = false
     importFile.value = null
     importPreview.value = null
     await selectEvaluation(selectedEvaluationId.value)
@@ -164,6 +192,16 @@ async function confirmCsvImport() {
 }
 
 async function selectEvaluation(evaluationId: string) {
+  if (gradesDirty.value && evaluationId !== selectedEvaluationId.value) {
+    const confirmed = await askConfirmation({
+      title: 'Modifications non enregistrées',
+      message: 'Des notes saisies n’ont pas encore été enregistrées en brouillon. Changer d’évaluation les effacera.',
+      confirmLabel: 'Changer d’évaluation',
+    })
+    if (!confirmed) return
+  }
+  gradesDirty.value = false
+  gradeSearch.value = ''
   importFile.value = null
   importPreview.value = null
   selectedEvaluationId.value = evaluationId
@@ -273,6 +311,7 @@ async function saveGrades() {
   try {
     const result = await teacherPortalApi.saveGrades(selectedEvaluationId.value, grades)
     notice.value = `${result.saved} note(s) enregistrée(s) en brouillon.`
+    gradesDirty.value = false
     await selectEvaluation(selectedEvaluationId.value)
     return true
   } catch (reason) {
@@ -372,8 +411,26 @@ function disconnect() {
       <li :class="{ active: view === 'planning' }">
         <a href="#teacher-schedule" @click.prevent="view = 'planning'; closeSidebar()">Emploi du temps</a>
       </li>
-      <li :class="{ active: view === 'notes' }">
-        <a href="#teacher-grades" @click.prevent="view = 'notes'; closeSidebar()">Notes et soumissions</a>
+      <li>
+        <button
+          type="button"
+          class="sky-nav-group-toggle"
+          :class="{ 'is-active': view === 'notes' || view === 'submissions' }"
+          :aria-expanded="notesMenuOpen"
+          aria-controls="teacher-notes-submenu"
+          @click="notesMenuOpen = !notesMenuOpen"
+        >
+          <span><i class="fas fa-pen-square" aria-hidden="true" />Notes &amp; soumissions</span>
+          <i class="fas" :class="notesMenuOpen ? 'fa-chevron-up' : 'fa-chevron-down'" aria-hidden="true" />
+        </button>
+        <ul v-show="notesMenuOpen" id="teacher-notes-submenu" class="sky-nav-submenu">
+          <li :class="{ active: view === 'notes' }">
+            <a href="#teacher-grades" @click.prevent="view = 'notes'; closeSidebar()">Saisie &amp; import de notes</a>
+          </li>
+          <li :class="{ active: view === 'submissions' }">
+            <a href="#teacher-submissions" @click.prevent="view = 'submissions'; closeSidebar()">Historique des soumissions</a>
+          </li>
+        </ul>
       </li>
       <li :class="{ active: view === 'notifications' }">
         <a href="#teacher-notifications" @click.prevent="view = 'notifications'; closeSidebar()">
@@ -451,11 +508,16 @@ function disconnect() {
       <p v-if="error" class="alert alert-danger py-2" role="alert">{{ error }}</p>
       <p v-if="notice" class="alert alert-success py-2" role="status">{{ notice }}</p>
 
-      <nav class="nav nav-tabs mb-3" aria-label="Modules enseignant">
-        <button class="nav-link" :class="{ active: view === 'cours' }" type="button" @click="view = 'cours'">Mes cours</button>
-        <button class="nav-link" :class="{ active: view === 'planning' }" type="button" @click="view = 'planning'">Emploi du temps</button>
-        <button class="nav-link" :class="{ active: view === 'notes' }" type="button" @click="view = 'notes'">Notes et soumissions</button>
-      </nav>
+      <div class="eni-section-tabs" role="tablist" aria-label="Modules enseignant">
+        <button class="eni-section-tab" :class="{ 'is-active': view === 'cours' }" type="button" @click="view = 'cours'">Mes cours</button>
+        <button class="eni-section-tab" :class="{ 'is-active': view === 'planning' }" type="button" @click="view = 'planning'">Emploi du temps</button>
+        <button class="eni-section-tab" :class="{ 'is-active': view === 'notes' }" type="button" @click="view = 'notes'">Saisie &amp; import</button>
+        <button class="eni-section-tab" :class="{ 'is-active': view === 'submissions' }" type="button" @click="view = 'submissions'">Historique des soumissions</button>
+        <button class="eni-section-tab" :class="{ 'is-active': view === 'notifications' }" type="button" @click="view = 'notifications'">
+          Notifications
+          <span v-if="notifications.some((n) => n.statut !== 'LUE')" class="ms-1">({{ notifications.filter((n) => n.statut !== 'LUE').length }})</span>
+        </button>
+      </div>
 
       <section v-if="view === 'cours'" id="teacher-courses" class="sky-panel">
         <h2 class="h5">Mes affectations actives</h2>
@@ -467,7 +529,7 @@ function disconnect() {
                 <td>{{ course.course_code }} · {{ course.course_label }}</td>
                 <td>{{ course.class_code }} · {{ course.class_label }} / {{ course.program_code }}</td>
                 <td>{{ course.department_label }}</td>
-                <td>{{ course.duty }}</td>
+                <td>{{ formatDutyLabel(course.duty) }}</td>
                 <td>{{ course.enrolled_students }}</td>
                 <td>
                   <button class="btn btn-sm btn-outline-primary" type="button" @click="openCourseRoster(course)">Voir inscrits</button>
@@ -527,7 +589,7 @@ function disconnect() {
                 <td class="text-nowrap">{{ formatDateFr(session.date_seance) }}</td>
                 <td class="text-nowrap">{{ formatTimeShort(session.heure_debut) }} – {{ formatTimeShort(session.heure_fin) }}</td>
                 <td>{{ session.course_code }} · {{ session.course }}</td><td>{{ session.promotion }} · {{ session.promotion_label }}</td>
-                <td>{{ session.room_code }} · {{ session.room }}</td><td>{{ session.statut }}</td>
+                <td>{{ session.room_code }} · {{ session.room }}</td><td><StatusBadge :status="session.statut" /></td>
               </tr>
               <tr v-if="!schedule.length"><td colspan="6" class="text-center text-muted">Aucune séance planifiée sur la période.</td></tr>
             </tbody>
@@ -541,7 +603,7 @@ function disconnect() {
           <span class="eni-step-pill" :class="courses.length ? 'is-done' : 'is-current'">1. Cours ({{ courses.length }})</span>
           <span class="eni-step-pill" :class="selectedEvaluation ? 'is-done' : 'is-current'">2. Évaluation</span>
           <span class="eni-step-pill" :class="selectedEvaluation ? 'is-current' : ''">3. Modèle / Saisie</span>
-          <span class="eni-step-pill" :class="importPreview && !importPreview.blockingErrors.length ? 'is-done' : ''">4. Contrôle CSV</span>
+          <span class="eni-step-pill" :class="importPreview && !importPreview.blockingErrors.length ? 'is-done' : ''">4. Contrôle du fichier</span>
           <span class="eni-step-pill" :class="submissions.length ? 'is-done' : ''">5. Soumission ({{ submissions.length }})</span>
         </div>
         <p class="small text-muted">Toutes les notes sont sur 20, avec deux décimales au maximum. Vous pouvez enregistrer et soumettre plusieurs fois avant la fermeture de l’accès.</p>
@@ -562,10 +624,10 @@ function disconnect() {
           </div>
           <div class="d-flex flex-wrap align-items-center gap-2 mb-3 p-2 border rounded bg-light">
             <button class="btn btn-sm btn-outline-secondary" type="button" @click="teacherPortalApi.downloadTemplate(selectedEvaluation.id)">
-              <i class="fas fa-download me-1" />Télécharger modèle CSV
+              <i class="fas fa-download me-1" />Télécharger le modèle de notes
             </button>
             <label class="btn btn-sm btn-outline-primary mb-0">
-              <i class="fas fa-file-csv me-1" />Importer CSV (aperçu)
+              <i class="fas fa-file-csv me-1" />Importer une feuille (aperçu)
               <input type="file" accept=".csv,text/csv" class="d-none" @change="handleImportFileSelect" />
             </label>
           </div>
@@ -599,11 +661,22 @@ function disconnect() {
           <p v-if="selectedEvaluation.session === 'EXCEPTIONNELLE'" class="small text-info">
             Associez chaque note à l’évaluation manquée correspondante; seule une absence justifiée peut être remplacée.
           </p>
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+            <span class="small text-muted">{{ filteredGradeRows.length }} étudiant(s) affiché(s) sur {{ gradeRows.length }}</span>
+            <input
+              v-model="gradeSearch"
+              type="search"
+              class="form-control form-control-sm"
+              style="max-width: 260px"
+              placeholder="Filtrer par matricule ou nom…"
+              aria-label="Filtrer les étudiants"
+            />
+          </div>
           <div class="table-responsive">
             <table class="sky-table table table-sm align-middle">
               <thead><tr><th>Étudiant</th><th>Note / 20</th><th>Absence</th><th>Motif / justificatif</th><th v-if="selectedEvaluation.session === 'EXCEPTIONNELLE'">Évaluation remplacée</th></tr></thead>
               <tbody>
-                <tr v-for="row in gradeRows" :key="row.inscription_ec_id">
+                <tr v-for="row in filteredGradeRows" :key="row.inscription_ec_id">
                   <td>{{ row.matricule }} · {{ row.nom }} {{ row.prenoms }}</td>
                   <td>
                     <input
@@ -615,27 +688,28 @@ function disconnect() {
                       max="20"
                       step="0.01"
                       :disabled="gradeDraft(row).absenceStatus !== 'AUCUNE'"
+                      @input="gradesDirty = true"
                     />
                     <div v-if="scoreErrorForRow(row)" class="invalid-feedback d-block">
                       {{ scoreErrorForRow(row) }}
                     </div>
                   </td>
                   <td>
-                    <select v-model="gradeDraft(row).absenceStatus" class="form-select form-select-sm" @change="handleAbsenceChange(row)">
+                    <select v-model="gradeDraft(row).absenceStatus" class="form-select form-select-sm" @change="gradesDirty = true; handleAbsenceChange(row)">
                       <option value="AUCUNE">Aucune</option>
                       <option value="NON_JUSTIFIEE">Non justifiée (0)</option>
                       <option value="JUSTIFIEE">Justifiée (évaluation exceptionnelle)</option>
                     </select>
                   </td>
-                  <td><input v-model="gradeDraft(row).reason" class="form-control form-control-sm" maxlength="500" :required="gradeDraft(row).absenceStatus !== 'AUCUNE'" /></td>
+                  <td><input v-model="gradeDraft(row).reason" class="form-control form-control-sm" maxlength="500" :required="gradeDraft(row).absenceStatus !== 'AUCUNE'" @input="gradesDirty = true" /></td>
                   <td v-if="selectedEvaluation.session === 'EXCEPTIONNELLE'">
-                    <select v-model="gradeDraft(row).replacementForEvaluationId" class="form-select form-select-sm">
+                    <select v-model="gradeDraft(row).replacementForEvaluationId" class="form-select form-select-sm" @change="gradesDirty = true">
                       <option value="">Choisir l’évaluation</option>
                       <option v-for="source in replacementOptions" :key="source.id" :value="source.id">{{ source.libelle }}</option>
                     </select>
                   </td>
                 </tr>
-                <tr v-if="!gradeRows.length"><td :colspan="selectedEvaluation.session === 'EXCEPTIONNELLE' ? 5 : 4" class="text-center text-muted">Aucun étudiant inscrit activement à ce cours.</td></tr>
+                <tr v-if="!filteredGradeRows.length"><td :colspan="selectedEvaluation.session === 'EXCEPTIONNELLE' ? 5 : 4" class="text-center text-muted">Aucun étudiant inscrit activement à ce cours.</td></tr>
               </tbody>
             </table>
           </div>
@@ -645,7 +719,10 @@ function disconnect() {
           </div>
         </template>
 
-        <h2 class="h5 mt-4">Historique des soumissions</h2>
+      </section>
+
+      <section v-if="view === 'submissions'" id="teacher-submissions" class="sky-panel">
+        <h2 class="h5 mb-3">Historique des soumissions</h2>
         <div class="table-responsive">
           <table class="sky-table table table-sm">
             <thead><tr><th>Date</th><th>Cours / évaluation</th><th>Notes</th><th>État</th><th>Retour</th></tr></thead>
@@ -653,7 +730,7 @@ function disconnect() {
               <tr v-for="submission in submissions" :key="String(submission.id)">
                 <td>{{ formatDateTime(String(submission.date_soumission)) }}</td>
                 <td>{{ submission.course_code }} · {{ submission.evaluation }}</td>
-                <td>{{ submission.lines }}</td><td>{{ submission.statut }}</td><td>{{ submission.commentaire_decision || '—' }}</td>
+                <td>{{ submission.lines }}</td><td><StatusBadge :status="String(submission.statut)" /></td><td>{{ submission.commentaire_decision || '—' }}</td>
               </tr>
               <tr v-if="!submissions.length"><td colspan="5" class="text-center text-muted">Aucune soumission pour le moment.</td></tr>
             </tbody>

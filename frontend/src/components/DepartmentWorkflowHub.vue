@@ -814,7 +814,7 @@ watch(selectedSemesterId, loadCurriculum)
       <div class="d-flex justify-content-between align-items-start gap-2 mb-3">
         <div>
           <div class="table-title mb-1">{{ modules.find((item) => item.key === activeModule)?.title }}</div>
-          <p class="small text-muted mb-0">{{ report?.department.label ?? 'Département' }} · Données synchronisées avec l’API</p>
+          <p class="small text-muted mb-0">{{ report?.department.label ?? 'Département' }} · Données synchronisées en temps réel</p>
         </div>
         <div class="d-flex flex-wrap gap-2">
           <button
@@ -872,10 +872,10 @@ watch(selectedSemesterId, loadCurriculum)
                 </select>
               </label>
               <div class="row g-2">
-                <label class="col-sm-6">Ouverture
+                <label class="col-12">Ouverture
                   <input v-model="campaignForm.opensAt" class="form-control form-control-sm" type="datetime-local" required />
                 </label>
-                <label class="col-sm-6">Clôture
+                <label class="col-12">Clôture
                   <input v-model="campaignForm.closesAt" class="form-control form-control-sm" type="datetime-local" required />
                 </label>
               </div>
@@ -884,7 +884,7 @@ watch(selectedSemesterId, loadCurriculum)
               </button>
             </form>
 
-            <h3 class="h6 mt-3">Importer une feuille CSV</h3>
+            <h3 class="h6 mt-3">Importer une feuille de notes (tableur)</h3>
             <form class="workflow-form" @submit.prevent="uploadGrades">
               <div class="row g-2">
                 <label class="col-md-6">Campagne ouverte
@@ -900,7 +900,7 @@ watch(selectedSemesterId, loadCurriculum)
                   </select>
                 </label>
               </div>
-              <label>Fichier CSV (matricule, note)
+              <label>Feuille de notes CSV (matricule, note)
                 <input class="form-control form-control-sm" type="file" accept=".csv,text/csv" required @change="setSelectedFile" />
               </label>
               <button class="btn btn-primary btn-sm" type="submit" :disabled="saving || !importFile">Importer et soumettre</button>
@@ -978,10 +978,10 @@ watch(selectedSemesterId, loadCurriculum)
                 <input v-model="evaluationForm.title" class="form-control form-control-sm" maxlength="180" required />
               </label>
               <div class="row g-2">
-                <label class="col-sm-7">Date
+                <label class="col-12 col-xxl-7">Date
                   <input v-model="evaluationForm.date" class="form-control form-control-sm" type="datetime-local" required />
                 </label>
-                <label class="col-sm-5">Barème
+                <label class="col-12 col-xxl-5">Barème
                   <input class="form-control form-control-sm" type="number" value="20" readonly />
                 </label>
               </div>
@@ -1011,10 +1011,10 @@ watch(selectedSemesterId, loadCurriculum)
                   </select>
                 </label>
                 <div class="row g-2">
-                  <label class="col-sm-6">Début de l’accès
+                  <label class="col-12">Début de l’accès
                     <input v-model="correctionForm.startsAt" class="form-control form-control-sm" type="datetime-local" required />
                   </label>
-                  <label class="col-sm-6">Expiration
+                  <label class="col-12">Expiration
                     <input v-model="correctionForm.expiresAt" class="form-control form-control-sm" type="datetime-local" required />
                   </label>
                 </div>

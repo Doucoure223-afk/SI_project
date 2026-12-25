@@ -4,9 +4,10 @@ import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
 import PortalMismatchBanner from '../components/ui/PortalMismatchBanner.vue'
+import StatusBadge from '../components/ui/StatusBadge.vue'
 import eniLogo from '../assets/eni-abt-logo.png'
 import conferenceCampus from '../assets/campus/conference-eni-abt.jpg'
-import { formatDateFr, shortReference } from '../utils/formatters'
+import { formatDateFr, formatExchangeType, shortReference } from '../utils/formatters'
 import { askConfirmation, pushToast } from '../utils/feedback'
 import { resolvePortalMismatch, type PortalMismatchInfo } from '../utils/portalAuth'
 import {
@@ -52,7 +53,16 @@ const notifications = ref<PortalNotification[]>([])
 const studentProfile = ref<Awaited<ReturnType<typeof studentPortalApi.profile>> | null>(null)
 const studentEnrollments = ref<Awaited<ReturnType<typeof studentPortalApi.enrollments>>>([])
 const studentAbsences = ref<Awaited<ReturnType<typeof studentPortalApi.absences>>>([])
-const activeModule = ref<'requests' | 'scolarite' | 'announcements' | 'timetable' | 'notifications'>('requests')
+const STUDENT_MODULES = ['requests', 'scolarite', 'announcements', 'timetable', 'notifications'] as const
+type StudentModule = (typeof STUDENT_MODULES)[number]
+function readStudentTabFromUrl(): StudentModule {
+  if (typeof window === 'undefined') return 'requests'
+  const tab = new URLSearchParams(window.location.search).get('tab')
+  return STUDENT_MODULES.includes(tab as StudentModule) ? (tab as StudentModule) : 'requests'
+}
+const activeModule = ref<StudentModule>(readStudentTabFromUrl())
+const studentRequestsMenuOpen = ref(activeModule.value === 'requests' || activeModule.value === 'notifications')
+const studentAcademicMenuOpen = ref(activeModule.value === 'scolarite' || activeModule.value === 'announcements' || activeModule.value === 'timetable')
 const studentModules = [
   { key: 'requests', label: 'Mes demandes', icon: 'fas fa-file-alt' },
   { key: 'scolarite', label: 'Ma scolarité', icon: 'fas fa-graduation-cap' },
@@ -106,6 +116,9 @@ async function loadPortalData() {
     form.value.academicYearId = references.academicYears[0]?.id ?? ''
     connected.value = true
     password.value = ''
+    if (activeModule.value === 'scolarite') {
+      await openStudentModule('scolarite')
+    }
 }
 
 async function connect() {
@@ -133,6 +146,16 @@ async function connect() {
 
 async function openStudentModule(key: typeof activeModule.value) {
   activeModule.value = key
+  if (typeof window !== 'undefined') {
+    const url = new URL(window.location.href)
+    url.searchParams.set('tab', key)
+    window.history.replaceState(null, '', url.toString())
+  }
+  if (key === 'requests' || key === 'notifications') {
+    studentRequestsMenuOpen.value = true
+  } else {
+    studentAcademicMenuOpen.value = true
+  }
   error.value = ''
   message.value = ''
   if (key === 'scolarite' && !studentProfile.value) {
@@ -410,23 +433,67 @@ function statusLabel(status: string) {
     search-placeholder="Rechercher une demande…"
   >
     <template #navigation="{ closeSidebar }">
-      <li
-        v-for="item in studentModules"
-        :key="item.key"
-        :class="{ active: activeModule === item.key }"
-      >
-        <a
-          href="#main-content"
-          :aria-current="activeModule === item.key ? 'page' : undefined"
-          @click.prevent="openStudentModule(item.key); closeSidebar()"
+      <li>
+        <button
+          type="button"
+          class="sky-nav-group-toggle"
+          :class="{ 'is-active': activeModule === 'requests' || activeModule === 'notifications' }"
+          :aria-expanded="studentRequestsMenuOpen"
+          aria-controls="student-requests-submenu"
+          @click="studentRequestsMenuOpen = !studentRequestsMenuOpen"
         >
-          <i :class="item.icon" aria-hidden="true" />
-          {{ item.label }}
-          <span
-            v-if="item.key === 'notifications' && notifications.some((notice) => notice.statut !== 'LUE')"
-            class="ms-auto"
-          >({{ notifications.filter((notice) => notice.statut !== 'LUE').length }})</span>
-        </a>
+          <span><i class="fas fa-inbox" aria-hidden="true" />Demandes &amp; suivi</span>
+          <i class="fas" :class="studentRequestsMenuOpen ? 'fa-chevron-up' : 'fa-chevron-down'" aria-hidden="true" />
+        </button>
+        <ul v-show="studentRequestsMenuOpen" id="student-requests-submenu" class="sky-nav-submenu">
+          <li
+            v-for="item in studentModules.filter((m) => m.key === 'requests' || m.key === 'notifications')"
+            :key="item.key"
+            :class="{ active: activeModule === item.key }"
+          >
+            <a
+              href="#main-content"
+              :aria-current="activeModule === item.key ? 'page' : undefined"
+              @click.prevent="openStudentModule(item.key); closeSidebar()"
+            >
+              <i :class="item.icon" aria-hidden="true" />
+              {{ item.label }}
+              <span
+                v-if="item.key === 'notifications' && notifications.some((notice) => notice.statut !== 'LUE')"
+                class="ms-auto"
+              >({{ notifications.filter((notice) => notice.statut !== 'LUE').length }})</span>
+            </a>
+          </li>
+        </ul>
+      </li>
+      <li>
+        <button
+          type="button"
+          class="sky-nav-group-toggle"
+          :class="{ 'is-active': activeModule === 'scolarite' || activeModule === 'timetable' || activeModule === 'announcements' }"
+          :aria-expanded="studentAcademicMenuOpen"
+          aria-controls="student-academic-submenu"
+          @click="studentAcademicMenuOpen = !studentAcademicMenuOpen"
+        >
+          <span><i class="fas fa-graduation-cap" aria-hidden="true" />Scolarité &amp; résultats</span>
+          <i class="fas" :class="studentAcademicMenuOpen ? 'fa-chevron-up' : 'fa-chevron-down'" aria-hidden="true" />
+        </button>
+        <ul v-show="studentAcademicMenuOpen" id="student-academic-submenu" class="sky-nav-submenu">
+          <li
+            v-for="item in studentModules.filter((m) => m.key === 'scolarite' || m.key === 'timetable' || m.key === 'announcements')"
+            :key="item.key"
+            :class="{ active: activeModule === item.key }"
+          >
+            <a
+              href="#main-content"
+              :aria-current="activeModule === item.key ? 'page' : undefined"
+              @click.prevent="openStudentModule(item.key); closeSidebar()"
+            >
+              <i :class="item.icon" aria-hidden="true" />
+              {{ item.label }}
+            </a>
+          </li>
+        </ul>
       </li>
     </template>
 
@@ -442,6 +509,23 @@ function statusLabel(status: string) {
       title="Espace étudiant"
       subtitle="Demandes, emploi du temps confirmé et résultats publiés (non officiels en ligne)"
     />
+
+    <div v-if="connected" class="eni-section-tabs" role="tablist" aria-label="Modules de l’espace étudiant">
+      <button
+        v-for="item in studentModules"
+        :key="item.key"
+        type="button"
+        class="eni-section-tab"
+        :class="{ 'is-active': activeModule === item.key }"
+        @click="openStudentModule(item.key)"
+      >
+        {{ item.label }}
+        <span
+          v-if="item.key === 'notifications' && notifications.some((notice) => notice.statut !== 'LUE')"
+          class="ms-1"
+        >({{ notifications.filter((notice) => notice.statut !== 'LUE').length }})</span>
+      </button>
+    </div>
 
     <p v-if="error" class="alert alert-danger py-2" role="alert">{{ error }}</p>
     <p v-if="message" class="alert alert-success py-2" role="status">{{ message }}</p>
@@ -538,7 +622,7 @@ function statusLabel(status: string) {
                   <td>{{ request.type }}<div class="small text-muted">{{ request.subject }}</div></td>
                   <td>{{ request.department ?? '—' }}</td>
                   <td class="text-nowrap">{{ formatDateFr(request.createdAt) }}</td>
-                  <td>{{ statusLabel(request.status) }}</td>
+                  <td><StatusBadge :status="request.status" /></td>
                   <td><button class="btn btn-sm btn-outline-primary" type="button" @click="openRequestThread(request)">Ouvrir</button></td>
                 </tr>
               </tbody>
@@ -565,7 +649,7 @@ function statusLabel(status: string) {
               </li>
             </ol>
             <article v-for="item in requestMessages" :key="item.id" class="border-bottom py-2">
-              <strong>{{ item.auteur }}</strong><small class="text-muted ms-2">{{ new Date(item.date_envoi).toLocaleString('fr-FR') }} · {{ item.type_echange }}</small>
+              <strong>{{ item.auteur }}</strong><small class="text-muted ms-2">{{ new Date(item.date_envoi).toLocaleString('fr-FR') }} · {{ formatExchangeType(item.type_echange) }}</small>
               <p class="mb-0" style="white-space: pre-wrap">{{ item.contenu }}</p>
             </article>
             <p v-if="!requestMessages.length" class="text-muted mt-2">Aucun échange pour cette demande.</p>
@@ -591,7 +675,7 @@ function statusLabel(status: string) {
                   <input v-model="requestFileComment" class="form-control form-control-sm" maxlength="500" />
                 </label>
                 <div class="col-md-2"><button class="btn btn-outline-primary btn-sm w-100" type="submit" :disabled="!requestFile">Ajouter</button></div>
-                <small class="text-muted">PDF, JPEG ou PNG valides, 10 Mio maximum.</small>
+                <small class="text-muted">Format PDF, image JPG ou PNG (10 Mo maximum).</small>
               </form>
             </div>
           </div>
@@ -646,7 +730,7 @@ function statusLabel(status: string) {
                         accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
                         @change="setAppealFile(result.result_id, $event)"
                       />
-                      <small class="text-muted">PDF/JPEG/PNG, 10 Mio maximum.</small>
+                      <small class="text-muted">PDF, JPG ou PNG (10 Mo maximum).</small>
                       <button class="btn btn-sm btn-outline-primary" type="submit">Envoyer</button>
                     </form>
                     <span v-else-if="result.appeal_count > 0">Réclamation déposée</span>
@@ -670,7 +754,7 @@ function statusLabel(status: string) {
                   <td>{{ appeal.reference_unique }}</td>
                   <td>{{ appeal.code_ec }} · {{ appeal.module }}</td>
                   <td>{{ new Date(appeal.date_creation).toLocaleDateString('fr-FR') }}</td>
-                  <td>{{ appeal.statut }}</td>
+                  <td><StatusBadge :status="appeal.statut" /></td>
                   <td>{{ appeal.commentaire_decision ?? 'En attente de décision' }}</td>
                 </tr>
               </tbody>
@@ -747,7 +831,7 @@ function statusLabel(status: string) {
                       <td>{{ ec.code_ec }} · {{ ec.ec_intitule }}</td>
                       <td>{{ ec.credits }}</td>
                       <td>{{ ec.coefficient }}</td>
-                      <td>{{ ec.statut_inscription_ec }}</td>
+                      <td><StatusBadge :status="ec.statut_inscription_ec" /></td>
                     </tr>
                   </tbody>
                 </table>
@@ -765,7 +849,7 @@ function statusLabel(status: string) {
                   <tbody>
                     <tr v-for="abs in studentAbsences" :key="abs.id">
                       <td>{{ abs.code_ec }} · {{ abs.evaluation_libelle }}</td>
-                      <td>{{ abs.statut_absence }}</td>
+                      <td><StatusBadge :status="abs.statut_absence" /></td>
                       <td>{{ abs.motif ?? '—' }}</td>
                     </tr>
                   </tbody>
@@ -788,7 +872,7 @@ function statusLabel(status: string) {
                       <td>{{ enr.filiere }}<span v-if="enr.parcours"> · {{ enr.parcours }}</span></td>
                       <td>{{ enr.classe_code }}</td>
                       <td>{{ enr.programme_code }}</td>
-                      <td>{{ enr.statut }}</td>
+                      <td><StatusBadge :status="enr.statut" /></td>
                     </tr>
                   </tbody>
                 </table>
@@ -818,7 +902,7 @@ function statusLabel(status: string) {
                 <td>{{ new Date(`${session.date_seance}T00:00:00`).toLocaleDateString('fr-FR') }}</td>
                 <td>{{ session.heure_debut }}–{{ session.heure_fin }}</td>
                 <td>{{ session.code_ec }} · {{ session.cours }}</td>
-                <td>{{ session.promotion }}</td><td>{{ session.code_salle }} · {{ session.salle }}</td><td>{{ session.statut }}</td>
+                <td>{{ session.promotion }}</td><td>{{ session.code_salle }} · {{ session.salle }}</td><td><StatusBadge :status="session.statut" /></td>
               </tr></tbody>
             </table>
           </div>

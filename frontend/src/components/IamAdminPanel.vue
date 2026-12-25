@@ -71,6 +71,58 @@ function permissionLabel(perm: { code: string; libelle?: string | null }): strin
   return perm.libelle?.trim() || PERMISSION_LABELS[perm.code] || perm.code
 }
 
+const iamSubView = ref<'users' | 'roles' | 'create'>('users')
+
+const ROLE_LABELS: Record<string, string> = {
+  ADMIN: 'Administrateur',
+  RESPONSABLE_DEPARTEMENT: 'Chef de département',
+  ENSEIGNANT: 'Enseignant',
+  ETUDIANT: 'Étudiant',
+}
+
+function roleLabel(code: string): string {
+  const trimmed = code.trim()
+  return ROLE_LABELS[trimmed] ?? trimmed
+}
+
+function roleList(rolesRaw: string | null): string[] {
+  if (!rolesRaw) return []
+  return rolesRaw.split(',').map((r) => roleLabel(r)).filter(Boolean)
+}
+
+const selectedRoleCatalog = ref<(typeof rolesCatalog.value)[number] | null>(null)
+
+const ROLE_PLAIN_GUIDES: Record<string, { summary: string; rules: string[] }> = {
+  ADMIN: {
+    summary: 'Gère l’organisation générale de la plateforme, les comptes utilisateurs, les habilitations et le référentiel institutionnel.',
+    rules: [
+      'Peut créer des comptes, attribuer des rôles et nommer des chefs de département avec dates de mandat.',
+      'Ne modifie pas directement les notes ou les délibérations académiques à la place des enseignants ou du chef de département.',
+    ],
+  },
+  RESPONSABLE_DEPARTEMENT: {
+    summary: 'Pilote les formations, campagnes de notes, validations, délibérations, réclamations et rattrapages de son département.',
+    rules: [
+      'Accède uniquement aux données du ou des départements pour lesquels son mandat est actif.',
+      'Valide ou retourne les notes soumises par les enseignants et publie officiellement les délibérations.',
+    ],
+  },
+  ENSEIGNANT: {
+    summary: 'Consulte ses cours affectés, télécharge les modèles, saisit ou importe les notes et les soumet pour validation.',
+    rules: [
+      'N’accède qu’aux cours et évaluations qui lui sont officiellement affectés.',
+      'Ne peut ni modifier la liste des inscrits ni publier directement les résultats finaux.',
+    ],
+  },
+  ETUDIANT: {
+    summary: 'Consulte sa scolarité, son emploi du temps, ses résultats officiellement publiés et dépose ses demandes ou réclamations.',
+    rules: [
+      'Ne voit jamais les notes provisoires tant que la délibération n’est pas officiellement publiée.',
+      'N’accède qu’à son propre dossier personnel.',
+    ],
+  },
+}
+
 async function loadUsers() {
   loadingUsers.value = true
   error.value = ''
@@ -272,13 +324,42 @@ watch(
     <p v-if="feedback" class="alert alert-success py-2" role="status">{{ feedback }}</p>
 
     <template v-if="mode === 'accounts'">
-      <div class="sky-panel mb-3">
+      <div class="d-flex flex-wrap gap-2 mb-3" role="tablist" aria-label="Sous-sections rôles et habilitations">
+        <button
+          type="button"
+          class="btn btn-sm"
+          :class="iamSubView === 'users' && !selectedDetail ? 'btn-primary' : 'btn-outline-secondary'"
+          @click="iamSubView = 'users'; selectedDetail = null; selectedRoleCatalog = null"
+        >
+          <i class="fas fa-users me-1" aria-hidden="true" />Comptes utilisateurs ({{ usersTotal }})
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm"
+          :class="iamSubView === 'roles' ? 'btn-primary' : 'btn-outline-secondary'"
+          @click="iamSubView = 'roles'; selectedDetail = null"
+        >
+          <i class="fas fa-shield-alt me-1" aria-hidden="true" />Profils &amp; droits expliqués
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm"
+          :class="iamSubView === 'create' ? 'btn-primary' : 'btn-outline-secondary'"
+          @click="iamSubView = 'create'; selectedDetail = null; selectedRoleCatalog = null"
+        >
+          <i class="fas fa-user-plus me-1" aria-hidden="true" />Créer un compte interne
+        </button>
+      </div>
+
+      <div v-if="iamSubView === 'users' && !selectedDetail" class="sky-panel mb-3">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
           <div>
-            <h2 class="h5 mb-0">Comptes et rôles (base PostgreSQL)</h2>
-            <p class="small text-muted mb-0">Liste réelle des comptes, rôles actifs, mandats départementaux et cycle de vie.</p>
+            <h2 class="h5 mb-0">Comptes et profils utilisateurs</h2>
+            <p class="small text-muted mb-0">Cliquez sur « Gérer » pour ouvrir la fiche complète d’un compte.</p>
           </div>
-          <button class="btn btn-sm btn-outline-secondary" type="button" @click="loadUsers">Actualiser</button>
+          <button class="btn btn-sm btn-outline-secondary" type="button" @click="loadUsers">
+            <i class="fas fa-sync-alt me-1" aria-hidden="true" />Actualiser
+          </button>
         </div>
 
         <div class="row g-2 mb-3">
@@ -293,8 +374,8 @@ watch(
           </div>
           <div class="col-md-3">
             <select v-model="filters.role" class="form-select form-select-sm" @change="usersPage = 0; loadUsers()">
-              <option value="">Tous les rôles</option>
-              <option v-for="r in rolesCatalog" :key="r.code" :value="r.code">{{ r.code }} — {{ r.libelle }}</option>
+              <option value="">Tous les profils</option>
+              <option v-for="r in rolesCatalog" :key="r.code" :value="r.code">{{ r.libelle }}</option>
             </select>
           </div>
           <div class="col-md-3">
@@ -306,11 +387,11 @@ watch(
           <div class="col-md-2">
             <select v-model="filters.status" class="form-select form-select-sm" @change="usersPage = 0; loadUsers()">
               <option value="">Tous statuts</option>
-              <option value="ACTIF">ACTIF</option>
-              <option value="SUSPENDU">SUSPENDU</option>
-              <option value="VERROUILLE">VERROUILLE</option>
-              <option value="DESACTIVE">DESACTIVE</option>
-              <option value="EN_ATTENTE">EN_ATTENTE</option>
+              <option value="ACTIF">Actif</option>
+              <option value="SUSPENDU">Suspendu</option>
+              <option value="VERROUILLE">Verrouillé</option>
+              <option value="DESACTIVE">Désactivé</option>
+              <option value="EN_ATTENTE">En attente</option>
             </select>
           </div>
         </div>
@@ -319,29 +400,43 @@ watch(
           <table class="sky-table table table-sm align-middle mb-2">
             <thead>
               <tr>
-                <th>Identité</th>
-                <th>Identifiant</th>
-                <th>Courriel</th>
-                <th>Rôle(s)</th>
+                <th>Utilisateur</th>
+                <th>Profil(s)</th>
                 <th>Périmètre</th>
-                <th>Statut</th>
-                <th>Dernière connexion</th>
-                <th>Action</th>
+                <th>Statut &amp; connexion</th>
+                <th class="text-end">Action</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-if="loadingUsers"><td colspan="8" class="text-center text-muted">Chargement des comptes…</td></tr>
-              <tr v-else-if="!users.length"><td colspan="8" class="text-center text-muted">Aucun compte trouvé.</td></tr>
+              <tr v-if="loadingUsers"><td colspan="5" class="text-center text-muted py-3">Chargement des comptes…</td></tr>
+              <tr v-else-if="!users.length"><td colspan="5" class="text-center text-muted py-3">Aucun compte trouvé.</td></tr>
               <tr v-for="u in users" :key="u.id">
-                <td>{{ u.nom ? `${u.nom} ${u.prenoms ?? ''}` : 'Compte système' }}<div v-if="u.matricule" class="small text-muted">{{ u.matricule }}</div></td>
-                <td class="eni-ref-code">{{ u.login }}</td>
-                <td>{{ u.email }}</td>
-                <td><span class="eni-badge eni-badge-info">{{ u.roles ?? 'Aucun rôle' }}</span></td>
-                <td>{{ u.departments ?? '—' }}</td>
-                <td><StatusBadge :status="u.statut" /></td>
-                <td class="small text-nowrap">{{ u.derniere_connexion ? new Date(u.derniere_connexion).toLocaleString('fr-FR') : 'Jamais' }}</td>
                 <td>
-                  <button class="btn btn-sm btn-outline-primary" type="button" @click="openUserDetail(u.id)">Gérer</button>
+                  <strong>{{ u.nom ? `${u.nom} ${u.prenoms ?? ''}` : 'Compte système' }}</strong>
+                  <div class="small text-muted">
+                    <span class="eni-ref-code">{{ u.login }}</span> · {{ u.email }}
+                  </div>
+                  <div v-if="u.matricule" class="small text-muted">{{ u.matricule }}</div>
+                </td>
+                <td>
+                  <div v-if="roleList(u.roles).length" class="d-flex flex-wrap gap-1">
+                    <span v-for="lbl in roleList(u.roles)" :key="lbl" class="eni-badge eni-badge-info">
+                      {{ lbl }}
+                    </span>
+                  </div>
+                  <span v-else class="small text-muted">Aucun rôle</span>
+                </td>
+                <td class="small">{{ u.departments ?? '—' }}</td>
+                <td>
+                  <StatusBadge :status="u.statut" />
+                  <div class="small text-muted mt-1">
+                    {{ u.derniere_connexion ? new Date(u.derniere_connexion).toLocaleString('fr-FR') : 'Jamais connecté' }}
+                  </div>
+                </td>
+                <td class="text-end text-nowrap">
+                  <button class="btn btn-sm btn-outline-primary" type="button" @click="openUserDetail(u.id)">
+                    Gérer →
+                  </button>
                 </td>
               </tr>
             </tbody>
@@ -356,13 +451,16 @@ watch(
         </div>
       </div>
 
-      <div v-if="selectedDetail" class="sky-panel mb-3 border-primary">
-        <div class="d-flex justify-content-between align-items-center mb-3">
+      <div v-else-if="iamSubView === 'users' && selectedDetail" class="sky-panel mb-3 border-primary">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 pb-2 border-bottom">
           <div>
-            <h3 class="h5 mb-0">Détail du compte : {{ selectedDetail.user.login }}</h3>
-            <p class="small text-muted mb-0">{{ selectedDetail.user.profil_type }} · {{ selectedDetail.user.nom ?? '' }} {{ selectedDetail.user.prenoms ?? '' }}</p>
+            <p class="small text-muted mb-0">GESTION DU COMPTE</p>
+            <h3 class="h5 mb-0">{{ selectedDetail.user.nom ? `${selectedDetail.user.nom} ${selectedDetail.user.prenoms ?? ''}` : selectedDetail.user.login }}</h3>
+            <p class="small text-muted mb-0">Identifiant : <code>{{ selectedDetail.user.login }}</code> · {{ selectedDetail.user.profil_type }}</p>
           </div>
-          <button class="btn btn-sm btn-outline-secondary" type="button" @click="selectedDetail = null">Fermer</button>
+          <button class="btn btn-sm btn-outline-secondary" type="button" @click="selectedDetail = null">
+            ← Retour à la liste des comptes
+          </button>
         </div>
 
         <div class="row g-3">
@@ -482,68 +580,100 @@ watch(
         </div>
       </div>
 
-      <div class="row g-3 mb-3">
-        <div class="col-lg-6">
-          <form class="sky-panel" @submit.prevent="createAccount">
-            <h3 class="h6">Créer un compte système / personnel</h3>
-            <p class="small text-muted">Mot de passe robuste exigé (12+ caractères, majuscule, minuscule, chiffre/symbole).</p>
-            <div class="row g-2">
-              <div class="col-md-6">
-                <label class="form-label small">Identifiant</label>
-                <input v-model="createForm.login" class="form-control form-control-sm" minlength="3" required />
-              </div>
-              <div class="col-md-6">
-                <label class="form-label small">Courriel</label>
-                <input v-model="createForm.email" class="form-control form-control-sm" type="email" required />
-              </div>
-              <div class="col-md-6">
-                <label class="form-label small">Rôle initial</label>
-                <select v-model="createForm.roleCode" class="form-select form-select-sm">
-                  <option v-for="r in rolesCatalog" :key="r.code" :value="r.code">{{ r.code }}</option>
-                </select>
-              </div>
-              <div class="col-md-6">
-                <label class="form-label small">Mot de passe initial</label>
-                <input v-model="createForm.initialPassword" class="form-control form-control-sm" type="password" minlength="12" required />
-              </div>
-              <div class="col-12">
-                <button class="btn btn-sm btn-primary" type="submit">Créer le compte</button>
-              </div>
+      <div v-if="iamSubView === 'create'" class="sky-panel mb-3">
+        <form @submit.prevent="createAccount">
+          <h3 class="h6">Créer un compte système / personnel</h3>
+          <p class="small text-muted">Mot de passe robuste exigé (12+ caractères, majuscule, minuscule, chiffre/symbole).</p>
+          <div class="row g-2">
+            <div class="col-md-4">
+              <label class="form-label small">Identifiant</label>
+              <input v-model="createForm.login" class="form-control form-control-sm" minlength="3" required />
             </div>
-          </form>
-        </div>
-
-        <div class="col-lg-6">
-          <div class="sky-panel">
-            <h3 class="h6">Catalogue des rôles et permissions (V4.1)</h3>
-            <div class="table-responsive-eni">
-              <table class="sky-table table table-sm mb-0">
-                <thead><tr><th>Rôle</th><th>Permissions associées</th></tr></thead>
-                <tbody>
-                  <tr v-for="r in rolesCatalog" :key="r.code">
-                    <td>
-                      <strong>{{ r.libelle }}</strong>
-                      <div class="small text-muted">{{ r.code }}</div>
-                    </td>
-                    <td class="small">
-                      <div v-if="r.permissions.length" class="d-flex flex-wrap gap-1">
-                        <span
-                          v-for="p in r.permissions"
-                          :key="p.code"
-                          class="badge text-bg-light border text-dark fw-normal text-wrap text-start"
-                          :title="p.code"
-                        >
-                          {{ permissionLabel(p) }}
-                        </span>
-                      </div>
-                      <span v-else>—</span>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+            <div class="col-md-4">
+              <label class="form-label small">Courriel</label>
+              <input v-model="createForm.email" class="form-control form-control-sm" type="email" required />
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small">Profil initial</label>
+              <select v-model="createForm.roleCode" class="form-select form-select-sm">
+                <option v-for="r in rolesCatalog" :key="r.code" :value="r.code">{{ r.libelle }}</option>
+              </select>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small">Mot de passe initial</label>
+              <input v-model="createForm.initialPassword" class="form-control form-control-sm" type="password" autocomplete="new-password" minlength="12" required />
+            </div>
+            <div class="col-12">
+              <button class="btn btn-sm btn-primary" type="submit">Créer le compte</button>
             </div>
           </div>
-        </div>
+        </form>
+      </div>
+
+      <div v-if="iamSubView === 'roles'" class="sky-panel mb-3">
+        <template v-if="!selectedRoleCatalog">
+          <h3 class="h6 mb-1">Profils et rôles de la plateforme</h3>
+          <p class="small text-muted mb-3">
+            Sélectionnez un profil pour consulter ses autorisations et ses règles de fonctionnement en langage clair.
+          </p>
+          <div class="table-responsive-eni">
+            <table class="sky-table table table-sm align-middle mb-0">
+              <thead><tr><th>Profil</th><th>Droits associés</th><th class="text-end">Action</th></tr></thead>
+              <tbody>
+                <tr v-for="r in rolesCatalog" :key="r.code">
+                  <td>
+                    <strong>{{ r.libelle }}</strong>
+                    <div class="small text-muted">{{ ROLE_PLAIN_GUIDES[r.code]?.summary ?? r.code }}</div>
+                  </td>
+                  <td class="small text-nowrap">{{ r.permissions.length }} droit(s)</td>
+                  <td class="text-end">
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-outline-primary text-nowrap"
+                      @click="selectedRoleCatalog = r"
+                    >
+                      Consulter →
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </template>
+
+        <template v-else>
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 pb-2 border-bottom">
+            <div>
+              <p class="small text-muted mb-0">FICHE DE PROFIL</p>
+              <h3 class="h5 mb-0">{{ selectedRoleCatalog.libelle }}</h3>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm btn-outline-secondary"
+              @click="selectedRoleCatalog = null"
+            >
+              ← Retour aux rôles
+            </button>
+          </div>
+          <p class="small mb-3">
+            {{ ROLE_PLAIN_GUIDES[selectedRoleCatalog.code]?.summary ?? 'Profil applicatif du SI ENI-ABT.' }}
+          </p>
+          <h4 class="h6">Ce que ce profil est autorisé à faire</h4>
+          <ul v-if="selectedRoleCatalog.permissions.length" class="small mb-3">
+            <li v-for="p in selectedRoleCatalog.permissions" :key="p.code" :title="p.code">
+              {{ permissionLabel(p) }}
+            </li>
+          </ul>
+          <p v-else class="small text-muted mb-3">Aucune permission associée.</p>
+          <template v-if="ROLE_PLAIN_GUIDES[selectedRoleCatalog.code]?.rules.length">
+            <h4 class="h6">Règles et limites d’accès</h4>
+            <ul class="small text-muted mb-0">
+              <li v-for="(rule, idx) in ROLE_PLAIN_GUIDES[selectedRoleCatalog.code]!.rules" :key="idx">
+                {{ rule }}
+              </li>
+            </ul>
+          </template>
+        </template>
       </div>
     </template>
 
