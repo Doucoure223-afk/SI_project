@@ -341,6 +341,93 @@ public class DepartmentWorkflowController {
     return Map.of("id", id, "status", "BROUILLON");
   }
 
+  @PostMapping("/evaluations/lot-cours")
+  @ResponseStatus(HttpStatus.CREATED)
+  @Transactional
+  public Map<String, Object> createCourseEvaluationBundle(
+      @PathVariable UUID departmentId,
+      @RequestBody CourseBundleCommand input,
+      Authentication authentication) {
+    verifyDepartmentAccess(departmentId, authentication);
+    if (input == null || input.assignmentId() == null || input.date() == null) {
+      throw badRequest("L’affectation et la date sont obligatoires.");
+    }
+    String session = input.session() == null ? "NORMALE" : input.session().trim().toUpperCase(Locale.ROOT);
+    if (!List.of("NORMALE", "RATTRAPAGE").contains(session)) {
+      throw badRequest("Le lancement groupé s’applique aux sessions NORMALE ou RATTRAPAGE.");
+    }
+    var courseRows = jdbc.queryForList("""
+        select ec.code_ec, ec.intitule, ec.volume_tp
+        from affectation_enseignement ae
+        join ue_element ue on ue.id = ae.ue_element_id
+        join element_constitutif ec on ec.id = ue.ec_id
+        join programme_ue pu on pu.id = ue.programme_ue_id
+        join programme_pedagogique p on p.id = pu.programme_id
+        join filiere f on f.id = p.filiere_id
+        where ae.id = ? and f.departement_id = ? and ae.statut = 'ACTIVE' and p.statut = 'ACTIF'
+        """, input.assignmentId(), departmentId);
+    if (courseRows.isEmpty()) {
+      throw badRequest("Affectation inactive ou hors du département.");
+    }
+    var course = courseRows.getFirst();
+    String codeEc = String.valueOf(course.get("code_ec"));
+    BigDecimal volumeTp = (BigDecimal) course.get("volume_tp");
+    boolean hasTp = volumeTp != null && volumeTp.signum() > 0;
+
+    List<Map.Entry<String, String>> required = "RATTRAPAGE".equals(session)
+        ? List.of(Map.entry("EXAMEN", "Rattrapage — " + codeEc))
+        : hasTp
+            ? List.of(
+                Map.entry("DEVOIR", "Devoir — " + codeEc),
+                Map.entry("TRAVAUX_PRATIQUES", "TP — " + codeEc),
+                Map.entry("EXAMEN", "Examen — " + codeEc))
+            : List.of(
+                Map.entry("DEVOIR", "Devoir — " + codeEc),
+                Map.entry("EXAMEN", "Examen — " + codeEc));
+
+    int created = 0;
+    int skipped = 0;
+    for (var spec : required) {
+      String category = spec.getKey();
+      String label = spec.getValue();
+      List<String> matchingCategories = switch (category) {
+        case "DEVOIR" -> List.of("DEVOIR", "CONTROLE_CONTINU");
+        case "TRAVAUX_PRATIQUES" -> List.of("TRAVAUX_PRATIQUES", "TP");
+        default -> List.of(category);
+      };
+      String catPlaceholders = String.join(", ", matchingCategories.stream().map(c -> "?").toList());
+      UUID typeId = jdbc.query(
+          "select id from type_evaluation where actif = true and upper(categorie) in (" + catPlaceholders + ") order by code limit 1",
+          rs -> rs.next() ? (UUID) rs.getObject(1) : null,
+          matchingCategories.toArray());
+      if (typeId == null) {
+        throw conflict("Type d’évaluation manquant dans le référentiel pour la catégorie : " + category);
+      }
+      var existingParams = new java.util.ArrayList<Object>();
+      existingParams.add(input.assignmentId());
+      existingParams.add(session);
+      existingParams.addAll(matchingCategories);
+      Integer existing = jdbc.queryForObject(
+          "select count(*) from evaluation ev join type_evaluation te on te.id = ev.type_evaluation_id where ev.affectation_id = ? and upper(ev.session) = ? and upper(te.categorie) in ("
+              + catPlaceholders + ")",
+          Integer.class,
+          existingParams.toArray());
+      if (existing != null && existing > 0) {
+        skipped++;
+        continue;
+      }
+      UUID evalId = UUID.randomUUID();
+      jdbc.update("""
+          insert into evaluation (id, affectation_id, type_evaluation_id, libelle, date_evaluation, bareme, session, statut)
+          values (?, ?, ?, ?, ?, 20, ?, 'BROUILLON')
+          """, evalId, input.assignmentId(), typeId, label, Timestamp.from(input.date()), session);
+      created++;
+    }
+    audit(userId(authentication), "DEPARTMENT_EVALUATION_BUNDLE_CREATED", "affectation_enseignement",
+        input.assignmentId(), "Lancement groupé (" + created + " créée(s), TP=" + hasTp + ")");
+    return Map.of("created", created, "skipped", skipped, "hasTp", hasTp);
+  }
+
   @PostMapping(value = "/evaluations/{evaluationId}/import", consumes = "multipart/form-data")
   @Transactional
   public Map<String, Object> importGrades(
@@ -976,6 +1063,7 @@ public class DepartmentWorkflowController {
   public record CampaignCommand(String label, UUID academicYearId, Instant opensAt, Instant closesAt) {}
   public record EvaluationCommand(
       UUID assignmentId, UUID typeId, String title, Instant date, BigDecimal scale, String session) {}
+  public record CourseBundleCommand(UUID assignmentId, Instant date, String session) {}
   public record StatusCommand(String status) {}
   public record DecisionCommand(String decision, String comment) {}
   public record SessionCommand(

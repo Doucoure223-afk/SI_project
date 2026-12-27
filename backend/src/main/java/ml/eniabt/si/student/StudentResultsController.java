@@ -39,9 +39,12 @@ public class StudentResultsController {
     UUID studentId = studentId(authentication);
     return jdbc.queryForList("""
         select re.id as result_id, s.id as semester_id, s.code as semester_code,
-               s.libelle as semester, ay.libelle as academic_year, ec.code_ec,
+               s.libelle as semester, ay.libelle as academic_year,
+               u.code_ue, u.intitule as ue_intitule, ec.code_ec,
                ec.intitule as module, re.mcc, re.nef, re.moyenne,
-               re.coefficient_applique as coefficient, re.credits_obtenus,
+               re.coefficient_applique as coefficient,
+               coalesce(ue.credits_ec_dans_ue, ec.credits_prevus) as credits_prevus,
+               re.credits_obtenus,
                re.statut_validation as module_status, rs.moyenne_semestre,
                rs.credits_prevus as semester_credits_expected,
                rs.credits_obtenus as semester_credits_earned,

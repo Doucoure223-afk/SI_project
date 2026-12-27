@@ -8,7 +8,7 @@ import StatusBadge from '../components/ui/StatusBadge.vue'
 import eniLogo from '../assets/eni-abt-logo.png'
 import conferenceCampus from '../assets/campus/conference-eni-abt.jpg'
 import { formatDateFr, formatExchangeType, shortReference } from '../utils/formatters'
-import { askConfirmation, pushToast } from '../utils/feedback'
+import { askConfirmation, pushToast, watchFeedbackToast } from '../utils/feedback'
 import { resolvePortalMismatch, type PortalMismatchInfo } from '../utils/portalAuth'
 import {
   clearApiCredentials,
@@ -36,6 +36,8 @@ const refreshingResults = ref(false)
 const error = ref('')
 const portalMismatch = ref<PortalMismatchInfo | null>(null)
 const message = ref('')
+watchFeedbackToast(error, 'error')
+watchFeedbackToast(message, 'success')
 const requests = ref<StudentRequest[]>([])
 const selectedRequest = ref<StudentRequest | null>(null)
 const requestMessages = ref<RequestMessage[]>([])
@@ -88,6 +90,41 @@ const visibleRequests = computed(() => {
       (r.department ?? '').toLowerCase().includes(q),
   )
 })
+
+const publishedSemesterSummaries = computed(() => {
+  const map = new Map<string, {
+    key: string
+    academic_year: string
+    semester: string
+    moyenne_semestre: number
+    credits_expected: number
+    credits_earned: number
+    credits_remaining: number
+  }>()
+  for (const r of results.value) {
+    const key = r.deliberation_id || `${r.academic_year}-${r.semester_code}`
+    if (!map.has(key)) {
+      const expected = Number(r.semester_credits_expected ?? 0)
+      const earned = Number(r.semester_credits_earned ?? 0)
+      map.set(key, {
+        key,
+        academic_year: r.academic_year,
+        semester: r.semester,
+        moyenne_semestre: Number(r.moyenne_semestre ?? 0),
+        credits_expected: expected,
+        credits_earned: earned,
+        credits_remaining: Math.max(expected - earned, 0),
+      })
+    }
+  }
+  return [...map.values()]
+})
+
+function printStatement() {
+  if (typeof window !== 'undefined' && typeof window.print === 'function') {
+    window.print()
+  }
+}
 
 async function loadPortalData() {
   const [references, studentRequests, publishedResults, studentAppeals, studentAnnouncements, studentTimetable, studentNotifications] = await Promise.all([
@@ -685,30 +722,46 @@ function statusLabel(status: string) {
         <section class="sky-panel">
           <div class="d-flex justify-content-between align-items-center gap-2">
             <h2 class="h5 mb-0">Mes résultats publiés</h2>
-            <div class="d-flex gap-2">
+            <div class="d-flex gap-2 no-print">
               <button class="btn btn-sm btn-outline-secondary" type="button" :disabled="refreshingResults" @click="refreshResults">
                 {{ refreshingResults ? 'Actualisation…' : 'Actualiser' }}
               </button>
               <button class="btn btn-sm btn-outline-secondary" type="button" :disabled="!results.length" @click="downloadStatement">
-                Télécharger le relevé non officiel
+                Télécharger (CSV)
+              </button>
+              <button class="btn btn-sm btn-outline-primary" type="button" :disabled="!results.length" @click="printStatement">
+                Imprimer / PDF
               </button>
             </div>
           </div>
-          <p class="small text-muted">Les notes apparaissent ici seulement après validation et publication par le chef de département. Le relevé téléchargeable est informatif et non officiel.</p>
+          <p class="small text-muted">Les notes apparaissent ici seulement après validation et publication par le chef de département. Le relevé consulté en ligne est informatif et non officiel.</p>
+          <div v-if="publishedSemesterSummaries.length" class="eni-kpi-grid mb-3">
+            <article v-for="sem in publishedSemesterSummaries" :key="sem.key" class="eni-kpi-card">
+              <div class="eni-kpi-label">{{ sem.academic_year }} · {{ sem.semester }}</div>
+              <div class="eni-kpi-value">{{ sem.moyenne_semestre.toFixed(2) }} <span class="fs-6 fw-normal text-muted">/ 20</span></div>
+              <div class="eni-kpi-meta">
+                Crédits obtenus : <strong>{{ sem.credits_earned }} / {{ sem.credits_expected }}</strong>
+                · Reste à obtenir : <strong>{{ sem.credits_remaining }}</strong>
+              </div>
+            </article>
+          </div>
           <div v-if="results.length" class="table-responsive">
             <table class="sky-table table table-sm align-middle">
               <thead>
-                <tr><th>Semestre</th><th>Module</th><th>MCC</th><th>Examen</th><th>Finale /20</th><th>Coeff.</th><th>Crédits acquis</th><th>Réclamation</th></tr>
+                <tr><th>Semestre</th><th>UE / Module</th><th>MCC</th><th>Examen</th><th>Finale /20</th><th>Coeff.</th><th>Crédits</th><th>Réclamation</th></tr>
               </thead>
               <tbody>
                 <tr v-for="result in results" :key="result.result_id">
                   <td>{{ result.academic_year }} · {{ result.semester }}</td>
-                  <td>{{ result.code_ec }} · {{ result.module }}</td>
+                  <td>
+                    <div v-if="result.code_ue" class="small text-muted">{{ result.code_ue }} · {{ result.ue_intitule }}</div>
+                    <div>{{ result.code_ec }} · {{ result.module }}</div>
+                  </td>
                   <td>{{ result.mcc.toFixed(2) }}</td>
                   <td>{{ result.nef.toFixed(2) }}</td>
-                  <td>{{ result.moyenne.toFixed(2) }}</td>
+                  <td><strong>{{ result.moyenne.toFixed(2) }}</strong></td>
                   <td>{{ result.coefficient }}</td>
-                  <td>{{ result.credits_obtenus }}</td>
+                  <td>{{ result.credits_obtenus }}<span v-if="result.credits_prevus != null"> / {{ result.credits_prevus }}</span></td>
                   <td>
                     <form
                       v-if="result.appeal_count === 0 && new Date(result.appeal_deadline).getTime() >= Date.now()"

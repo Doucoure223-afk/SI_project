@@ -706,12 +706,15 @@ export type PublishedStudentResult = {
   semester_code: string
   semester: string
   academic_year: string
+  code_ue?: string
+  ue_intitule?: string
   code_ec: string
   module: string
   mcc: number
   nef: number
   moyenne: number
   coefficient: number
+  credits_prevus?: number
   credits_obtenus: number
   module_status: string
   moyenne_semestre: number
@@ -720,6 +723,49 @@ export type PublishedStudentResult = {
   deliberation_id: string
   appeal_deadline: string
   appeal_count: number
+}
+export type DepartmentProclamation = {
+  deliberation: {
+    id: string
+    statut: string
+    date_deliberation: string
+    date_limite_reclamation: string
+    semestre: string
+    semestre_libelle: string
+    annee: string
+    departement_code: string
+    departement: string
+  }
+  modules: {
+    ue_element_id: string
+    code_ue: string
+    ue_intitule: string
+    code_ec: string
+    ec_intitule: string
+    coefficient: number
+    credits_prevus: number
+  }[]
+  students: {
+    inscription_id: string
+    matricule: string
+    nom: string
+    prenoms: string
+    moyenne_semestre: number | null
+    credits_prevus: number
+    credits_obtenus: number
+    reste_credits: number
+    statut: string
+    results: {
+      ue_element_id: string
+      code_ec: string
+      mcc: number | null
+      nef: number | null
+      moyenne: number | null
+      coefficient: number
+      credits_obtenus: number
+      statut_validation: string
+    }[]
+  }[]
 }
 export type StudentGradeAppeal = {
   id: string
@@ -821,6 +867,11 @@ export const departmentWorkflowApi = {
   },
   createEvaluation: (id: string, input: { assignmentId: string; typeId: string; title: string; date: string; scale: number; session: string }) =>
     request<{ id: string; status: string }>(`/departements/${id}/evaluations`, { method: 'POST', body: JSON.stringify(input) }),
+  createCourseEvaluationBundle: (id: string, input: { assignmentId: string; date: string; session: string }) =>
+    request<{ created: number; skipped: number; hasTp: boolean }>(`/departements/${id}/evaluations/lot-cours`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
   importGrades: async (id: string, evaluationId: string, campaignId: string, file: File) => {
     const data = new FormData()
     data.append('file', file)
@@ -861,6 +912,8 @@ export const departmentWorkflowApi = {
   setCoefficient: (id: string, ueElementId: string, coefficient: number) =>
     request(`/departements/${id}/ue-elements/${ueElementId}/coefficient`, { method: 'PUT', body: JSON.stringify({ coefficient }) }),
   deliberations: (id: string) => request<GradeDeliberation[]>(`/departements/${id}/deliberations`),
+  proclamation: (id: string, deliberationId: string) =>
+    request<DepartmentProclamation>(`/departements/${id}/deliberations/${deliberationId}/proclamation`),
   calculateDeliberation: (id: string, semesterId: string, appealDeadline: string) =>
     request<{ id: string; status: string; students: number; modules: number }>(
       `/departements/${id}/semestres/${semesterId}/deliberations`,
@@ -1024,19 +1077,35 @@ async function downloadRequestAttachment(path: string, fileName: string) {
 }
 
 function extractErrorMessage(raw: string, status: number): string {
+  const frenchStatusFallback = () => {
+    if (status === 401) return 'Identifiant ou mot de passe incorrect.'
+    if (status === 403) return 'Ce compte ne dispose pas des droits nécessaires.'
+    if (status === 404) return 'Élément demandé introuvable.'
+    if (status === 409) return 'Cette opération est en conflit avec l’état actuel des données.'
+    if (status >= 500) return 'Une erreur interne s’est produite. Veuillez réessayer ou contacter l’administrateur.'
+    return `La demande n’a pas pu aboutir (code ${status}).`
+  }
   const trimmed = raw.trim()
   if (trimmed.startsWith('{')) {
     try {
       const parsed = JSON.parse(trimmed) as { message?: unknown; error?: unknown }
       if (typeof parsed.message === 'string' && parsed.message.trim()) return parsed.message
-      if (typeof parsed.error === 'string' && parsed.error.trim()) return parsed.error
+      if (typeof parsed.error === 'string' && parsed.error.trim()) {
+        const genericEnglish = ['Internal Server Error', 'Bad Request', 'Forbidden', 'Not Found', 'Conflict', 'Unauthorized']
+        if (!genericEnglish.includes(parsed.error.trim())) {
+          return parsed.error
+        }
+      }
     } catch {
-      // Fallback to raw text
+      // Fallback to status-based French message
     }
   }
-  if (status === 401) return 'Identifiant ou mot de passe incorrect.'
-  if (status === 403 && !trimmed) return 'Ce compte ne dispose pas des droits nécessaires.'
-  return trimmed || `La requête a échoué (HTTP ${status}).`
+  if (status === 401) return frenchStatusFallback()
+  if (status === 403 && !trimmed) return frenchStatusFallback()
+  if (status >= 500) return frenchStatusFallback()
+  return trimmed && !['Internal Server Error', 'Bad Request', 'Not Found', 'Forbidden'].includes(trimmed)
+    ? trimmed
+    : frenchStatusFallback()
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {

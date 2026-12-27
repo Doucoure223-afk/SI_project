@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { askConfirmation, askInput } from '../utils/feedback'
+import { askConfirmation, askInput, watchFeedbackToast } from '../utils/feedback'
 import StatusBadge from './ui/StatusBadge.vue'
 import {
   departmentWorkflowApi,
@@ -8,6 +8,7 @@ import {
   type AppealAssessment,
   type DepartmentEvaluation,
   type DepartmentGradeEntry,
+  type DepartmentProclamation,
   type DepartmentReport,
   type DepartmentRequest,
   type DepartmentSemester,
@@ -69,10 +70,89 @@ const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
 const notice = ref('')
+watchFeedbackToast(error, 'error')
+watchFeedbackToast(notice, 'success')
 const gradePolicyOpen = ref(false)
 const prepareDeliberationOpen = ref(false)
 const coefficientsOpen = ref(false)
 const selectedAppeal = ref<GradeAppeal | null>(null)
+const proclamation = ref<DepartmentProclamation | null>(null)
+const proclamationSearch = ref('')
+const loadingProclamation = ref(false)
+const filteredProclamationStudents = computed(() => {
+  if (!proclamation.value) return []
+  const needle = proclamationSearch.value.trim().toLocaleLowerCase('fr')
+  if (!needle) return proclamation.value.students
+  return proclamation.value.students.filter((s) =>
+    `${s.matricule} ${s.nom} ${s.prenoms}`.toLocaleLowerCase('fr').includes(needle),
+  )
+})
+function studentModuleResult(
+  student: DepartmentProclamation['students'][number],
+  ueElementId: string,
+) {
+  return student.results.find((r) => r.ue_element_id === ueElementId) ?? null
+}
+async function openProclamation(deliberation: GradeDeliberation) {
+  loadingProclamation.value = true
+  error.value = ''
+  try {
+    proclamation.value = await departmentWorkflowApi.proclamation(props.departmentId, deliberation.id)
+    proclamationSearch.value = ''
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Chargement de la proclamation impossible.'
+  } finally {
+    loadingProclamation.value = false
+  }
+}
+function printProclamation() {
+  if (typeof window !== 'undefined' && typeof window.print === 'function') {
+    window.print()
+  }
+}
+function exportProclamationCsv() {
+  if (!proclamation.value) return
+  const mods = proclamation.value.modules
+  const headers = [
+    'N°',
+    'Matricule',
+    'Nom',
+    'Prénoms',
+    ...mods.flatMap((m) => [`${m.code_ec} MCC`, `${m.code_ec} NEF`, `${m.code_ec} MOY`, `${m.code_ec} CRE`, `${m.code_ec} Obs`]),
+    'Total Crédits',
+    'Crédits obtenus',
+    'Reste à obtenir',
+    'Moyenne semestre',
+  ]
+  const rows = filteredProclamationStudents.value.map((st, idx) => [
+    String(idx + 1),
+    st.matricule,
+    st.nom,
+    st.prenoms,
+    ...mods.flatMap((m) => {
+      const r = studentModuleResult(st, m.ue_element_id)
+      return [
+        r?.mcc != null ? r.mcc.toFixed(2) : '',
+        r?.nef != null ? r.nef.toFixed(2) : '',
+        r?.moyenne != null ? r.moyenne.toFixed(2) : '',
+        r ? String(r.credits_obtenus) : '',
+        r?.statut_validation ?? '',
+      ]
+    }),
+    String(st.credits_prevus),
+    String(st.credits_obtenus),
+    String(st.reste_credits),
+    st.moyenne_semestre != null ? st.moyenne_semestre.toFixed(2) : '',
+  ])
+  const csv = [headers, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\n')
+  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `proclamation-${proclamation.value.deliberation.semestre}-${proclamation.value.deliberation.annee}.csv`
+  link.click()
+  URL.revokeObjectURL(url)
+}
 const gradeEntries = ref<DepartmentGradeEntry[]>([])
 const loadingGrades = ref(false)
 const gradeFilters = reactive({
@@ -143,8 +223,8 @@ const appealDeadline = ref(defaultLocalDateTime(10))
 const campaignForm = ref({
   label: '',
   academicYearId: '',
-  opensAt: defaultLocalDateTime(1),
-  closesAt: defaultLocalDateTime(31),
+  opensAt: defaultLocalDateTime(0),
+  closesAt: defaultLocalDateTime(30),
 })
 const evaluationForm = ref({
   assignmentId: '',
@@ -157,10 +237,28 @@ const evaluationForm = ref({
 const importForm = ref({ campaignId: '', evaluationId: '' })
 const correctionForm = ref({
   evaluationId: '',
-  startsAt: defaultLocalDateTime(1),
+  startsAt: defaultLocalDateTime(0),
   expiresAt: defaultLocalDateTime(2),
   reason: '',
 })
+function applyCampaignPreset(days: number) {
+  campaignForm.value.opensAt = defaultLocalDateTime(0)
+  campaignForm.value.closesAt = defaultLocalDateTime(days)
+}
+function applyCorrectionPreset(hours: number) {
+  const now = new Date()
+  const start = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
+  const end = new Date(now.getTime() + hours * 3600000 - now.getTimezoneOffset() * 60000)
+  correctionForm.value.startsAt = start.toISOString().slice(0, 16)
+  correctionForm.value.expiresAt = end.toISOString().slice(0, 16)
+}
+const pendingValidationCount = computed(() =>
+  teacherSubmissions.value.filter((s) => s.statut === 'SOUMISE').length
+  + submissions.value.filter((s) => ['SOUMISE', 'A_CORRIGER'].includes(s.statut)).length,
+)
+const openCampaignCount = computed(() =>
+  campaigns.value.filter((c) => c.statut === 'OUVERTE').length,
+)
 const importFile = ref<File | null>(null)
 const planningForm = ref({
   academicYearId: '',
@@ -501,6 +599,22 @@ function createEvaluation() {
       date: toInstant(evaluationForm.value.date),
     }),
     'Évaluation enregistrée en brouillon.',
+  )
+}
+
+function launchCourseEvaluationBundle() {
+  if (!evaluationForm.value.assignmentId) {
+    error.value = 'Choisissez d’abord un cours et un enseignant.'
+    return
+  }
+  void perform(
+    () =>
+      departmentWorkflowApi.createCourseEvaluationBundle(props.departmentId, {
+        assignmentId: evaluationForm.value.assignmentId,
+        date: toInstant(evaluationForm.value.date),
+        session: evaluationForm.value.session === 'EXCEPTIONNELLE' ? 'NORMALE' : evaluationForm.value.session,
+      }),
+    'Toutes les évaluations requises pour ce cours (Devoir, TP si prévu, Examen) ont été lancées.',
   )
 }
 
@@ -858,6 +972,22 @@ watch(selectedSemesterId, loadCurriculum)
       <p v-if="loading" class="text-muted small" role="status">Chargement des données…</p>
 
       <template v-if="activeModule === 'campaigns'">
+        <div class="eni-step-strip mb-3" aria-label="État du circuit des notes">
+          <span class="eni-step-pill" :class="openCampaignCount ? 'is-done' : 'is-current'">
+            1. Campagne(s) ouverte(s) : {{ openCampaignCount }}
+          </span>
+          <span class="eni-step-pill" :class="evaluations.length ? 'is-done' : ''">
+            2. Évaluations : {{ evaluations.length }}
+          </span>
+          <button
+            type="button"
+            class="eni-step-pill border-0"
+            :class="pendingValidationCount ? 'is-current' : 'is-done'"
+            @click="activeModule = 'validation'"
+          >
+            3. À valider : {{ pendingValidationCount }} →
+          </button>
+        </div>
         <div class="row g-3">
           <div class="col-lg-5">
             <form class="workflow-form" @submit.prevent="createCampaign">
@@ -871,6 +1001,14 @@ watch(selectedSemesterId, loadCurriculum)
                   <option v-for="year in references?.academicYears ?? []" :key="year.id" :value="year.id">{{ year.label }}</option>
                 </select>
               </label>
+              <div class="d-flex flex-wrap gap-1 mb-1">
+                <button type="button" class="btn btn-outline-secondary btn-sm" @click="applyCampaignPreset(14)">
+                  Ouvrir maintenant (14 j)
+                </button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" @click="applyCampaignPreset(30)">
+                  Ouvrir maintenant (30 j)
+                </button>
+              </div>
               <div class="row g-2">
                 <label class="col-12">Ouverture
                   <input v-model="campaignForm.opensAt" class="form-control form-control-sm" type="datetime-local" required />
@@ -992,9 +1130,19 @@ watch(selectedSemesterId, loadCurriculum)
                   <option value="EXCEPTIONNELLE">Exceptionnelle (absence justifiée)</option>
                 </select>
               </label>
-              <button class="btn btn-primary btn-sm" type="submit" :disabled="saving || !references?.teachingAssignments.length || !references?.evaluationTypes.length">
-                Créer en brouillon
-              </button>
+              <div class="d-flex flex-wrap gap-2">
+                <button
+                  class="btn btn-primary btn-sm"
+                  type="button"
+                  :disabled="saving || !evaluationForm.assignmentId || !references?.teachingAssignments.length"
+                  @click="launchCourseEvaluationBundle"
+                >
+                  Lancer tout le cours (Devoir + TP si prévu + Examen)
+                </button>
+                <button class="btn btn-outline-secondary btn-sm" type="submit" :disabled="saving || !references?.teachingAssignments.length || !references?.evaluationTypes.length">
+                  Créer une seule évaluation
+                </button>
+              </div>
               <p v-if="!references?.evaluationTypes.length" class="form-hint mb-0">Ajoutez les types d’évaluation au référentiel avant de poursuivre.</p>
             </form>
 
@@ -1010,6 +1158,17 @@ watch(selectedSemesterId, loadCurriculum)
                     </option>
                   </select>
                 </label>
+                <div class="d-flex flex-wrap gap-1 mb-1">
+                  <button type="button" class="btn btn-outline-secondary btn-sm" @click="applyCorrectionPreset(24)">
+                    Maintenant · 24h
+                  </button>
+                  <button type="button" class="btn btn-outline-secondary btn-sm" @click="applyCorrectionPreset(48)">
+                    Maintenant · 48h
+                  </button>
+                  <button type="button" class="btn btn-outline-secondary btn-sm" @click="applyCorrectionPreset(168)">
+                    Maintenant · 7 jours
+                  </button>
+                </div>
                 <div class="row g-2">
                   <label class="col-12">Début de l’accès
                     <input v-model="correctionForm.startsAt" class="form-control form-control-sm" type="datetime-local" required />
@@ -1165,7 +1324,29 @@ watch(selectedSemesterId, loadCurriculum)
       </template>
 
       <template v-else-if="activeModule === 'validation'">
-        <p class="small text-muted">La validation confirme ou rejette un import. Elle ne remplace pas la délibération du jury ni la publication officielle des résultats.</p>
+        <p class="small text-muted">Validez ici les notes soumises par les enseignants ou importées par tableur avant de préparer une délibération.</p>
+        <h3 class="h6">Soumissions directes des enseignants</h3>
+        <div class="table-responsive mb-4">
+          <table class="sky-table table table-sm">
+            <thead><tr><th>Date</th><th>Cours / évaluation</th><th>Enseignant</th><th>Notes</th><th>État</th><th>Décision</th></tr></thead>
+            <tbody>
+              <tr v-for="submission in teacherSubmissions" :key="submission.id">
+                <td>{{ formatDateTime(submission.date_soumission) }}</td>
+                <td>{{ submission.course_code }} · {{ submission.evaluation }}</td>
+                <td>{{ submission.teacher_first_names }} {{ submission.teacher_last_name }}</td>
+                <td>{{ submission.lines }}</td>
+                <td><StatusBadge :status="submission.statut" /><small v-if="submission.commentaire_decision" class="d-block">{{ submission.commentaire_decision }}</small></td>
+                <td class="text-nowrap">
+                  <button v-if="submission.statut === 'SOUMISE'" class="btn btn-sm btn-outline-success me-1" type="button" :disabled="saving" @click="decideTeacherGradeSubmission(submission, 'VALIDER')">Valider</button>
+                  <button v-if="submission.statut === 'SOUMISE'" class="btn btn-sm btn-outline-danger" type="button" :disabled="saving" @click="decideTeacherGradeSubmission(submission, 'RETOURNER')">Retourner</button>
+                  <span v-if="submission.statut !== 'SOUMISE'" class="small text-muted">Historisée</span>
+                </td>
+              </tr>
+              <tr v-if="!teacherSubmissions.length"><td colspan="6" class="text-center text-muted">Aucune soumission directe à examiner.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h3 class="h6">Imports par feuille de notes</h3>
         <div class="table-responsive">
           <table class="sky-table table table-sm">
             <thead><tr><th>Date</th><th>Campagne</th><th>Évaluation</th><th>Enseignant</th><th>Lignes valides</th><th>Erreurs</th><th>État</th><th>Décision</th></tr></thead>
@@ -1173,7 +1354,7 @@ watch(selectedSemesterId, loadCurriculum)
               <tr v-for="submission in submissions" :key="submission.id">
                 <td>{{ formatDateTime(submission.date_depot) }}</td><td>{{ submission.campagne ?? '—' }}</td>
                 <td>{{ submission.course_code }} · {{ submission.evaluation }}</td><td>{{ submission.teacher }}</td>
-                <td>{{ submission.valid_lines }}/{{ submission.lines_read }}</td><td>{{ submission.error_lines }}</td><td>{{ submission.statut }}</td>
+                <td>{{ submission.valid_lines }}/{{ submission.lines_read }}</td><td>{{ submission.error_lines }}</td><td><StatusBadge :status="submission.statut" /></td>
                 <td class="text-nowrap">
                   <button
                     v-if="['SOUMISE', 'A_CORRIGER'].includes(submission.statut)"
@@ -1194,27 +1375,6 @@ watch(selectedSemesterId, loadCurriculum)
                 </td>
               </tr>
               <tr v-if="!submissions.length"><td colspan="8" class="text-center text-muted">Aucune soumission à examiner.</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <h3 class="h6 mt-4">Soumissions directes des enseignants</h3>
-        <div class="table-responsive">
-          <table class="sky-table table table-sm">
-            <thead><tr><th>Date</th><th>Cours / évaluation</th><th>Enseignant</th><th>Notes</th><th>État</th><th>Décision</th></tr></thead>
-            <tbody>
-              <tr v-for="submission in teacherSubmissions" :key="submission.id">
-                <td>{{ formatDateTime(submission.date_soumission) }}</td>
-                <td>{{ submission.course_code }} · {{ submission.evaluation }}</td>
-                <td>{{ submission.teacher_first_names }} {{ submission.teacher_last_name }}</td>
-                <td>{{ submission.lines }}</td>
-                <td>{{ submission.statut }}<small v-if="submission.commentaire_decision" class="d-block">{{ submission.commentaire_decision }}</small></td>
-                <td class="text-nowrap">
-                  <button v-if="submission.statut === 'SOUMISE'" class="btn btn-sm btn-outline-success me-1" type="button" :disabled="saving" @click="decideTeacherGradeSubmission(submission, 'VALIDER')">Valider</button>
-                  <button v-if="submission.statut === 'SOUMISE'" class="btn btn-sm btn-outline-danger" type="button" :disabled="saving" @click="decideTeacherGradeSubmission(submission, 'RETOURNER')">Retourner</button>
-                  <span v-if="submission.statut !== 'SOUMISE'">Historisée</span>
-                </td>
-              </tr>
-              <tr v-if="!teacherSubmissions.length"><td colspan="6" class="text-center text-muted">Aucune soumission directe à examiner.</td></tr>
             </tbody>
           </table>
         </div>
@@ -1241,6 +1401,15 @@ watch(selectedSemesterId, loadCurriculum)
             >
               <i class="fas fa-sliders-h me-1" aria-hidden="true" />
               {{ coefficientsOpen ? 'Masquer les coefficients' : 'Coefficients de la maquette' }}
+            </button>
+            <button
+              v-if="pendingValidationCount"
+              class="btn btn-outline-warning btn-sm"
+              type="button"
+              @click="activeModule = 'validation'"
+            >
+              <i class="fas fa-check-double me-1" aria-hidden="true" />
+              Valider les notes en attente ({{ pendingValidationCount }})
             </button>
           </div>
         </div>
@@ -1311,6 +1480,110 @@ watch(selectedSemesterId, loadCurriculum)
           <p v-else class="small text-muted mb-0">Aucun module dans ce semestre.</p>
         </section>
 
+        <template v-if="proclamation">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 no-print">
+            <button class="btn btn-outline-secondary btn-sm" type="button" @click="proclamation = null">
+              ← Retour aux délibérations
+            </button>
+            <div class="d-flex flex-wrap gap-2">
+              <input
+                v-model="proclamationSearch"
+                type="search"
+                class="form-control form-control-sm"
+                style="width: 220px"
+                placeholder="Filtrer par matricule ou nom…"
+                aria-label="Filtrer les étudiants"
+              />
+              <button class="btn btn-outline-secondary btn-sm" type="button" @click="exportProclamationCsv">
+                <i class="fas fa-file-csv me-1" aria-hidden="true" />Exporter CSV
+              </button>
+              <button class="btn btn-primary btn-sm" type="button" @click="printProclamation">
+                <i class="fas fa-print me-1" aria-hidden="true" />Imprimer / PDF
+              </button>
+            </div>
+          </div>
+
+          <div class="eni-official-sheet-header">
+            <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+              <div>
+                <div class="small fw-semibold text-uppercase text-muted">
+                  École Nationale d’Ingénieurs Abderhamane Baba Touré — ENI-ABT · Direction Générale
+                </div>
+                <h3 class="h5 mb-1 mt-1">
+                  Proclamation globale des résultats — {{ proclamation.deliberation.annee }}
+                </h3>
+                <div class="small text-muted">
+                  D.E.R. {{ proclamation.deliberation.departement }} · {{ proclamation.deliberation.semestre_libelle }} ({{ proclamation.deliberation.semestre }})
+                </div>
+              </div>
+              <StatusBadge :status="proclamation.deliberation.statut" />
+            </div>
+          </div>
+
+          <div v-if="filteredProclamationStudents.length" class="table-responsive">
+            <table class="sky-table table table-sm table-bordered align-middle mb-0">
+              <thead>
+                <tr>
+                  <th rowspan="2">N°</th>
+                  <th rowspan="2">Matricule &amp; Étudiant</th>
+                  <th v-for="mod in proclamation.modules" :key="mod.ue_element_id" colspan="5" class="text-center">
+                    <div>{{ mod.code_ue }} · {{ mod.code_ec }}</div>
+                    <div class="fw-normal text-lowercase" style="font-size: 0.7rem">{{ mod.ec_intitule }}</div>
+                  </th>
+                  <th rowspan="2" class="text-center">Total crédits</th>
+                  <th rowspan="2" class="text-center">Crédits obtenus</th>
+                  <th rowspan="2" class="text-center">Reste</th>
+                  <th rowspan="2" class="text-center">Moyenne</th>
+                </tr>
+                <tr>
+                  <template v-for="mod in proclamation.modules" :key="`${mod.ue_element_id}-sub`">
+                    <th class="text-center">MCC</th>
+                    <th class="text-center">NEF</th>
+                    <th class="text-center">MOY</th>
+                    <th class="text-center">CRE</th>
+                    <th class="text-center">Obs.</th>
+                  </template>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(st, idx) in filteredProclamationStudents" :key="st.inscription_id">
+                  <td>{{ idx + 1 }}</td>
+                  <td class="text-nowrap">
+                    <div class="fw-semibold">{{ st.nom }} {{ st.prenoms }}</div>
+                    <div class="small text-muted">{{ st.matricule }}</div>
+                  </td>
+                  <template v-for="mod in proclamation.modules" :key="`${st.inscription_id}-${mod.ue_element_id}`">
+                    <td class="text-center">{{ studentModuleResult(st, mod.ue_element_id)?.mcc?.toFixed(2) ?? '—' }}</td>
+                    <td class="text-center">{{ studentModuleResult(st, mod.ue_element_id)?.nef?.toFixed(2) ?? '—' }}</td>
+                    <td class="text-center fw-semibold">{{ studentModuleResult(st, mod.ue_element_id)?.moyenne?.toFixed(2) ?? '—' }}</td>
+                    <td class="text-center">{{ studentModuleResult(st, mod.ue_element_id)?.credits_obtenus ?? '—' }}</td>
+                    <td class="text-center">
+                      <StatusBadge
+                        v-if="studentModuleResult(st, mod.ue_element_id)"
+                        :status="studentModuleResult(st, mod.ue_element_id)!.statut_validation"
+                      />
+                      <span v-else>—</span>
+                    </td>
+                  </template>
+                  <td class="text-center">{{ st.credits_prevus }}</td>
+                  <td class="text-center fw-semibold">{{ st.credits_obtenus }}</td>
+                  <td class="text-center">{{ st.reste_credits }}</td>
+                  <td class="text-center fw-bold">{{ st.moyenne_semestre != null ? st.moyenne_semestre.toFixed(2) : '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-else class="small text-muted">Aucun étudiant dans cette délibération.</p>
+
+          <div class="eni-official-sheet-footer">
+            <div class="text-end small">
+              <div>Bamako, le {{ new Date().toLocaleDateString('fr-FR') }}</div>
+              <div class="fw-semibold mt-1">Le Chef de D.E.R. {{ proclamation.deliberation.departement_code }}</div>
+            </div>
+          </div>
+        </template>
+
+        <template v-else>
         <h3 class="h6">Délibérations effectuées</h3>
         <div class="table-responsive">
           <table class="sky-table table table-sm align-middle">
@@ -1321,7 +1594,13 @@ watch(selectedSemesterId, loadCurriculum)
                 <td>{{ deliberation.effectif }}</td>
                 <td>{{ formatDateTime(deliberation.date_limite_reclamation) }}</td>
                 <td><StatusBadge :status="deliberation.statut" /></td>
-                <td>
+                <td class="d-flex flex-wrap gap-1">
+                  <button
+                    class="btn btn-sm btn-outline-primary"
+                    type="button"
+                    :disabled="loadingProclamation"
+                    @click="openProclamation(deliberation)"
+                  >Proclamation</button>
                   <button
                     v-if="deliberation.statut === 'PREPAREE'"
                     class="btn btn-sm btn-outline-success"
@@ -1329,13 +1608,14 @@ watch(selectedSemesterId, loadCurriculum)
                     :disabled="saving"
                     @click="publishDeliberation(deliberation)"
                   >Valider et publier</button>
-                  <span v-else class="small text-muted">Publiée</span>
+                  <span v-else class="small text-muted align-self-center">Publiée</span>
                 </td>
               </tr>
               <tr v-if="!deliberations.length"><td colspan="5" class="text-center text-muted py-3">Aucune délibération enregistrée.</td></tr>
             </tbody>
           </table>
         </div>
+        </template>
       </template>
 
       <template v-else-if="activeModule === 'appeals'">

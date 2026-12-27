@@ -77,4 +77,12 @@ public class GlobalExceptionHandler {
         "code", "ACCESS_DENIED",
         "message", "Ce compte ne dispose pas des droits nécessaires."));
   }
+
+  @ExceptionHandler(Exception.class)
+  public ResponseEntity<Map<String, Object>> handleUnexpected(Exception ex) {
+    return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of(
+        "status", HttpStatus.INTERNAL_SERVER_ERROR.value(),
+        "code", "INTERNAL_ERROR",
+        "message", "Une erreur interne s’est produite lors du traitement de la demande. Veuillez réessayer ou contacter l’administrateur."));
+  }
 }

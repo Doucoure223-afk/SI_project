@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { askConfirmation } from '../utils/feedback'
+import { askConfirmation, watchFeedbackToast } from '../utils/feedback'
 import eniLogo from '../assets/eni-abt-logo.png'
 import activiteCampus from '../assets/campus/activite-nettoyage-campus.jpg'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
@@ -37,6 +37,8 @@ const saving = ref(false)
 const error = ref('')
 const portalMismatch = ref<PortalMismatchInfo | null>(null)
 const notice = ref('')
+watchFeedbackToast(error, 'error')
+watchFeedbackToast(notice, 'success')
 const profile = ref<TeacherProfile | null>(null)
 const courses = ref<TeacherCourse[]>([])
 const evaluations = ref<TeacherEvaluation[]>([])
@@ -48,6 +50,12 @@ const rosterRows = ref<Awaited<ReturnType<typeof teacherPortalApi.courseRoster>>
 const importFile = ref<File | null>(null)
 const importPreview = ref<Awaited<ReturnType<typeof teacherPortalApi.previewImport>> | null>(null)
 const selectedEvaluationId = ref('')
+const gradeEntryMode = ref<'single' | 'matrix'>('single')
+const selectedCourseGroupKey = ref('')
+const matrixLoading = ref(false)
+const matrixEvaluations = ref<TeacherEvaluation[]>([])
+const matrixStudents = ref<{ inscription_ec_id: string; matricule: string; nom: string; prenoms: string }[]>([])
+const matrixDrafts = reactive<Record<string, Record<string, number | null>>>({})
 const gradeRows = ref<TeacherGradeRow[]>([])
 const gradeSearch = ref('')
 const gradesDirty = ref(false)
@@ -74,6 +82,111 @@ watch(view, (nextView) => {
   error.value = ''
   notice.value = ''
 })
+
+const courseEvaluationGroups = computed(() => {
+  const groups = new Map<string, { key: string; label: string; evaluations: TeacherEvaluation[] }>()
+  for (const ev of evaluations.value) {
+    if (ev.session === 'EXCEPTIONNELLE') continue
+    const key = `${ev.course_code}|${ev.class_code}|${ev.session}`
+    const existing = groups.get(key)
+    if (existing) {
+      existing.evaluations.push(ev)
+    } else {
+      groups.set(key, {
+        key,
+        label: `${ev.course_code} · ${ev.class_code} (${ev.session})`,
+        evaluations: [ev],
+      })
+    }
+  }
+  return [...groups.values()]
+})
+
+async function selectCourseGroup(groupKey: string) {
+  selectedCourseGroupKey.value = groupKey
+  matrixEvaluations.value = []
+  matrixStudents.value = []
+  for (const k of Object.keys(matrixDrafts)) delete matrixDrafts[k]
+  const group = courseEvaluationGroups.value.find((g) => g.key === groupKey)
+  if (!group) return
+  const order: Record<string, number> = { TRAVAUX_PRATIQUES: 1, DEVOIR: 2, EXAMEN: 3 }
+  const sorted = [...group.evaluations].sort((a, b) => (order[a.categorie] ?? 9) - (order[b.categorie] ?? 9))
+  matrixEvaluations.value = sorted
+  matrixLoading.value = true
+  error.value = ''
+  try {
+    const allRows = await Promise.all(sorted.map((ev) => teacherPortalApi.grades(ev.id)))
+    const studentMap = new Map<string, { inscription_ec_id: string; matricule: string; nom: string; prenoms: string }>()
+    sorted.forEach((ev, idx) => {
+      const evMap: Record<string, number | null> = {}
+      for (const r of allRows[idx] ?? []) {
+        studentMap.set(r.inscription_ec_id, {
+          inscription_ec_id: r.inscription_ec_id,
+          matricule: r.matricule,
+          nom: r.nom,
+          prenoms: r.prenoms,
+        })
+        evMap[r.inscription_ec_id] = r.score ?? null
+      }
+      matrixDrafts[ev.id] = evMap
+    })
+    matrixStudents.value = [...studentMap.values()]
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Chargement de la grille impossible.'
+  } finally {
+    matrixLoading.value = false
+  }
+}
+
+async function saveAndSubmitMatrix(submitAll: boolean) {
+  if (!matrixEvaluations.value.length || !matrixStudents.value.length) return
+  for (const ev of matrixEvaluations.value) {
+    for (const st of matrixStudents.value) {
+      const val = matrixDrafts[ev.id]?.[st.inscription_ec_id]
+      if (val !== null && val !== undefined && String(val) !== '') {
+        if (!Number.isFinite(val) || val < 0 || val > 20) {
+          error.value = `Note invalide pour ${st.matricule} (${ev.type_label}) : doit être entre 0 et 20.`
+          return
+        }
+      }
+    }
+  }
+  saving.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    let savedCount = 0
+    for (const ev of matrixEvaluations.value) {
+      const payload = matrixStudents.value
+        .map((st) => ({
+          inscriptionEcId: st.inscription_ec_id,
+          score: matrixDrafts[ev.id]?.[st.inscription_ec_id] ?? null,
+          absenceStatus: 'AUCUNE' as const,
+          reason: '',
+        }))
+        .filter((g) => g.score !== null && String(g.score) !== '')
+      if (!payload.length) continue
+      await teacherPortalApi.saveGrades(ev.id, payload)
+      if (submitAll) {
+        await teacherPortalApi.submitGrades(ev.id)
+      }
+      savedCount++
+    }
+    if (savedCount === 0) {
+      error.value = 'Saisissez au moins une note dans la grille.'
+      return
+    }
+    notice.value = submitAll
+      ? `${savedCount} composante(s) enregistrée(s) et soumise(s) au chef de département.`
+      : `${savedCount} composante(s) enregistrée(s) en brouillon.`
+    submissions.value = await teacherPortalApi.submissions()
+    await selectCourseGroup(selectedCourseGroupKey.value)
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Enregistrement de la grille impossible.'
+  } finally {
+    saving.value = false
+  }
+}
 
 const filteredGradeRows = computed(() => {
   const needle = gradeSearch.value.trim().toLocaleLowerCase('fr')
@@ -607,11 +720,92 @@ function disconnect() {
           <span class="eni-step-pill" :class="submissions.length ? 'is-done' : ''">5. Soumission ({{ submissions.length }})</span>
         </div>
         <p class="small text-muted">Toutes les notes sont sur 20, avec deux décimales au maximum. Vous pouvez enregistrer et soumettre plusieurs fois avant la fermeture de l’accès.</p>
+        <div class="eni-subfilter-pills mb-3" role="group" aria-label="Mode de saisie des notes">
+          <button
+            type="button"
+            class="eni-subfilter-pill"
+            :class="{ 'is-active': gradeEntryMode === 'matrix' }"
+            @click="gradeEntryMode = 'matrix'"
+          >
+            Grille complète du cours (TP · Devoir · Examen)
+          </button>
+          <button
+            type="button"
+            class="eni-subfilter-pill"
+            :class="{ 'is-active': gradeEntryMode === 'single' }"
+            @click="gradeEntryMode = 'single'"
+          >
+            Saisie par évaluation / Import CSV
+          </button>
+        </div>
+
+        <template v-if="gradeEntryMode === 'matrix'">
+          <label class="form-label" for="teacher-course-group">Cours et session (toutes les notes de classe + examen sur une seule grille)</label>
+          <select
+            id="teacher-course-group"
+            class="form-select mb-3"
+            :value="selectedCourseGroupKey"
+            @change="selectCourseGroup(($event.target as HTMLSelectElement).value)"
+          >
+            <option value="">Choisir un cours</option>
+            <option v-for="group in courseEvaluationGroups" :key="group.key" :value="group.key">
+              {{ group.label }} — {{ group.evaluations.map((e) => e.type_label).join(' + ') }}
+            </option>
+          </select>
+          <p v-if="matrixLoading" class="small text-muted">Chargement de la grille…</p>
+          <div v-else-if="matrixEvaluations.length" class="table-responsive">
+            <table class="sky-table table table-sm align-middle">
+              <thead>
+                <tr>
+                  <th>Étudiant</th>
+                  <th v-for="ev in matrixEvaluations" :key="ev.id" class="text-center">
+                    <div>{{ ev.type_label }} / 20</div>
+                    <div class="fw-normal text-lowercase" style="font-size: 0.72rem">
+                      {{ ev.open_campaigns ? 'ouverte' : 'fermée' }}
+                    </div>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="st in matrixStudents" :key="st.inscription_ec_id">
+                  <td class="text-nowrap">
+                    <div class="fw-semibold">{{ st.nom }} {{ st.prenoms }}</div>
+                    <div class="small text-muted">{{ st.matricule }}</div>
+                  </td>
+                  <td v-for="ev in matrixEvaluations" :key="`${st.inscription_ec_id}-${ev.id}`" style="min-width: 110px">
+                    <input
+                      v-if="matrixDrafts[ev.id]"
+                      v-model.number="matrixDrafts[ev.id]![st.inscription_ec_id]"
+                      class="form-control form-control-sm text-center"
+                      type="number"
+                      min="0"
+                      max="20"
+                      step="0.01"
+                    />
+                  </td>
+                </tr>
+                <tr v-if="!matrixStudents.length">
+                  <td :colspan="matrixEvaluations.length + 1" class="text-center text-muted">Aucun étudiant inscrit.</td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="d-flex flex-wrap gap-2 mt-2">
+              <button class="btn btn-outline-primary btn-sm" type="button" :disabled="saving || !matrixStudents.length" @click="saveAndSubmitMatrix(false)">
+                Enregistrer les brouillons
+              </button>
+              <button class="btn btn-primary btn-sm" type="button" :disabled="saving || !matrixStudents.length" @click="saveAndSubmitMatrix(true)">
+                Enregistrer et tout soumettre au chef
+              </button>
+            </div>
+          </div>
+        </template>
+
+        <template v-else>
         <label class="form-label" for="teacher-evaluation">Évaluation affectée</label>
         <select id="teacher-evaluation" class="form-select mb-3" :value="selectedEvaluationId" @change="selectEvaluation(($event.target as HTMLSelectElement).value)">
           <option value="">Choisir un cours et une évaluation</option>
           <option v-for="evaluation in evaluations" :key="evaluation.id" :value="evaluation.id">
-            {{ evaluation.course_code }} · {{ evaluation.class_code }} · {{ evaluation.libelle }} ({{ evaluation.session }})
+            {{ evaluation.course_code }} · {{ evaluation.class_code }} · {{ evaluation.libelle }} ({{ evaluation.session }}) — {{ evaluation.open_campaigns ? 'Ouverte' : 'Fermée' }} · {{ evaluation.graded_students }}/{{ evaluation.enrolled_students }}
           </option>
         </select>
 
@@ -715,8 +909,9 @@ function disconnect() {
           </div>
           <div class="d-flex gap-2">
             <button class="btn btn-outline-primary btn-sm" type="button" :disabled="saving || !gradeRows.length" @click="saveGrades">Enregistrer le brouillon</button>
-            <button class="btn btn-primary btn-sm" type="button" :disabled="saving || !gradeRows.length" @click="submitGrades">Soumettre au chef</button>
+            <button class="btn btn-primary btn-sm" type="button" :disabled="saving || !gradeRows.length" @click="submitGrades">Enregistrer et soumettre au chef</button>
           </div>
+        </template>
         </template>
 
       </section>

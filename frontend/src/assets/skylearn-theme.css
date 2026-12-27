@@ -1173,3 +1173,44 @@ select.form-select::picker-icon {
   max-width: 100%;
   width: 100%;
 }
+
+/* ========== Cycle B : Relevés & Proclamations imprimables ========== */
+.eni-official-sheet-header {
+  border-bottom: 2px solid var(--eni-navy-strong);
+  padding-bottom: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.eni-official-sheet-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px dashed var(--eni-border);
+}
+
+@media print {
+  #side-nav,
+  #top-navbar,
+  .eni-section-tabs,
+  .breadcrumb,
+  .no-print {
+    display: none !important;
+  }
+
+  .sky-main,
+  main {
+    margin-left: 0 !important;
+    padding: 0 !important;
+  }
+
+  .sky-panel {
+    border: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+
+  .table-responsive {
+    overflow: visible !important;
+  }
+}

@@ -11,6 +11,7 @@ import PortalMismatchBanner from '../components/ui/PortalMismatchBanner.vue'
 import DepartmentWorkflowHub from '../components/DepartmentWorkflowHub.vue'
 import DepartmentEnrollmentHub from '../components/DepartmentEnrollmentHub.vue'
 import { formatDateFr, formatDutyLabel } from '../utils/formatters'
+import { watchFeedbackToast } from '../utils/feedback'
 import { resolvePortalMismatch, type PortalMismatchInfo } from '../utils/portalAuth'
 import {
   authApi,
@@ -90,6 +91,8 @@ watch(selectedDepartment, () => {
 const error = ref('')
 const portalMismatch = ref<PortalMismatchInfo | null>(null)
 const assignmentError = ref('')
+watchFeedbackToast(error, 'error')
+watchFeedbackToast(assignmentError, 'error')
 const lastUpdated = ref<Date | null>(null)
 const pilotageHeadcounts = ref<Awaited<ReturnType<typeof departmentApi.pilotageHeadcounts>> | null>(null)
 const pilotageStudents = ref<Awaited<ReturnType<typeof departmentApi.pilotageStudents>> | null>(null)

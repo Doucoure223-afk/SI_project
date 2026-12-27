@@ -7,7 +7,7 @@ import StatusBadge from '../components/ui/StatusBadge.vue'
 import IamAdminPanel from '../components/IamAdminPanel.vue'
 import { formatColumnLabel } from '../utils/formatters'
 import eniLogo from '../assets/eni-abt-logo.png'
-import { askConfirmation } from '../utils/feedback'
+import { askConfirmation, watchFeedbackToast } from '../utils/feedback'
 import { resolvePortalMismatch, type PortalMismatchInfo } from '../utils/portalAuth'
 import {
   administrationApi,
@@ -103,6 +103,16 @@ const selectedHandoverTeacher = computed(() =>
 const adminSection = ref<'all' | 'accounts' | 'records' | 'iam' | 'audit' | 'announcements' | 'referentiel'>('accounts')
 const accountFocus = ref<'all' | 'students' | 'teachers' | 'mandates'>('all')
 const iamRefreshKey = ref(0)
+watchFeedbackToast(error, 'error')
+watchFeedbackToast(studentRecordError, 'error')
+watchFeedbackToast(handoverError, 'error')
+watchFeedbackToast(accountMessage, 'success')
+watchFeedbackToast(passwordResetMessage, 'success')
+watchFeedbackToast(departmentHeadMessage, 'success')
+watchFeedbackToast(teacherAccountMessage, 'success')
+watchFeedbackToast(announcementMessage, 'success')
+watchFeedbackToast(studentRecordMessage, 'success')
+watchFeedbackToast(handoverMessage, 'success')
 const showTokenReset = ref(false)
 const tokenResetForm = ref({ token: '', newPassword: '' })
 const tokenResetFeedback = ref('')

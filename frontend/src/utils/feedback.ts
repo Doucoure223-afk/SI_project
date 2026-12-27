@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { reactive, watch, type Ref } from 'vue'
 
 export type FeedbackKind = 'success' | 'info' | 'warning' | 'error'
 
@@ -181,4 +181,20 @@ export function clearAllFeedback(): void {
   feedbackState.confirm = null
   feedbackState.prompt = null
   feedbackState.errorDetail = null
+}
+
+export function watchFeedbackToast(
+  source: Ref<string>,
+  kind: FeedbackKind,
+  title?: string,
+): void {
+  watch(source, (next) => {
+    const clean = next.trim()
+    if (!clean) return
+    pushToast({
+      kind,
+      title: title ?? (kind === 'error' ? 'Action impossible' : kind === 'success' ? 'Confirmation' : undefined),
+      message: clean,
+    })
+  })
 }

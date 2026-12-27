@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import StatusBadge from './ui/StatusBadge.vue'
-import { askConfirmation } from '../utils/feedback'
+import { askConfirmation, watchFeedbackToast } from '../utils/feedback'
 import {
   iamAdminApi,
   type AuditLogItem,
@@ -30,6 +30,8 @@ const loadingUsers = ref(false)
 const loadingDetail = ref(false)
 const feedback = ref('')
 const error = ref('')
+watchFeedbackToast(error, 'error')
+watchFeedbackToast(feedback, 'success')
 
 const createForm = ref({ login: '', email: '', initialPassword: '', roleCode: 'ENSEIGNANT' })
 const editForm = ref({ email: '', statut: 'ACTIF' })
