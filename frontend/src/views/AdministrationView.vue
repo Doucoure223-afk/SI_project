@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
+import StateNotice from '../components/ui/StateNotice.vue'
 import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
 import PortalMismatchBanner from '../components/ui/PortalMismatchBanner.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
@@ -44,6 +45,7 @@ const search = ref('')
 const login = ref('')
 const password = ref('')
 const authenticated = ref(false)
+const restoringSession = ref(Boolean(restorePortalCredentials()))
 const studentCandidates = ref<StudentAccountOption[]>([])
 const studentAccount = ref({ studentId: '', login: '', email: '', initialPassword: '' })
 const accountMessage = ref('')
@@ -453,7 +455,10 @@ function disconnect() {
 
 onMounted(async () => {
   const restoredLogin = restorePortalCredentials()
-  if (!restoredLogin) return
+  if (!restoredLogin) {
+    restoringSession.value = false
+    return
+  }
   login.value = restoredLogin
   connecting.value = true
   try {
@@ -465,6 +470,7 @@ onMounted(async () => {
     error.value = reason instanceof Error ? reason.message : 'Restauration de la session impossible.'
   } finally {
     connecting.value = false
+    restoringSession.value = false
   }
 })
 </script>
@@ -522,13 +528,24 @@ onMounted(async () => {
       </div>
     </div>
 
-    <section v-if="!authenticated" class="sky-login-page">
-      <div class="eni-auth-form-pane" style="max-width: 440px; width: 100%">
+    <section v-if="!authenticated && restoringSession" class="sky-panel my-4 mx-auto" style="max-width: 560px">
+      <StateNotice
+        kind="loading"
+        title="Restauration de votre session…"
+        message="Vérification de vos droits d’accès et rechargement de l’administration."
+      />
+    </section>
+
+    <section v-else-if="!authenticated" class="sky-login-page">
+      <div class="eni-auth-card-wrap">
         <div class="login-brand">
           <img class="login-logo" :src="eniLogo" alt="Logo officiel de l’ENI-ABT" />
         </div>
-        <form class="card" @submit.prevent="connect">
-          <h1 class="form-title"><i class="fas fa-user-shield me-2" aria-hidden="true" />Connexion — Administration</h1>
+        <form class="card eni-auth-card" @submit.prevent="connect">
+          <h1 class="form-title">
+            <span class="eni-auth-portal-badge">ENI-ABT · Administration</span>
+            <span class="d-block"><i class="fas fa-user-shield me-2" aria-hidden="true" />Connexion — Administration</span>
+          </h1>
           <div class="card-body">
             <p class="text-muted small">Accès réservé aux administrateurs pour la gestion des comptes, des mandats et des données de référence.</p>
             <PortalMismatchBanner v-if="portalMismatch" :mismatch="portalMismatch" @reset="disconnect" />

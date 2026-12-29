@@ -1096,6 +1096,7 @@ function extractErrorMessage(raw: string, status: number): string {
           return parsed.error
         }
       }
+      return frenchStatusFallback()
     } catch {
       // Fallback to status-based French message
     }

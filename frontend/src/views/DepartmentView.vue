@@ -2,7 +2,6 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import eniLogo from '../assets/eni-abt-logo.png'
-import courInterieure from '../assets/campus/cour-interieure-campus.jpg'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import StateNotice from '../components/ui/StateNotice.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
@@ -560,91 +559,76 @@ onMounted(async () => {
 
     <!-- Connexion -->
     <section v-else-if="!authenticated" class="sky-login-page">
-      <div class="eni-auth-grid">
-        <aside class="eni-auth-showcase" aria-label="Présentation du portail ENI-ABT">
-          <img class="eni-campus-photo" :src="courInterieure" alt="Cour intérieure du campus de l’ENI-ABT" />
-          <div class="eni-auth-showcase-content">
-            <span class="eni-auth-kicker">ENI-ABT · Portail académique</span>
-            <h2>Système d’Information Institutionnel</h2>
-            <p class="mb-0">
-              Pilotage des maquettes pédagogiques, scolarité, campagnes de notes, délibérations,
-              emplois du temps et suivi des demandes dans le périmètre de votre département.
+      <div class="eni-auth-card-wrap">
+        <div class="login-brand">
+          <img class="login-logo" :src="eniLogo" alt="Logo officiel de l’ENI-ABT" />
+        </div>
+        <div class="card eni-auth-card">
+          <h1 class="form-title">
+            <span class="eni-auth-portal-badge">ENI-ABT · Espace départemental</span>
+            <span class="d-block"><i class="fas fa-lock me-2" aria-hidden="true" />Connexion</span>
+          </h1>
+          <div class="card-body">
+            <p class="text-muted small">Connectez-vous pour accéder à l’espace départemental.</p>
+            <PortalMismatchBanner v-if="portalMismatch" :mismatch="portalMismatch" @reset="disconnect" />
+            <p v-else-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
+            <p v-else-if="assignmentError" class="alert alert-danger py-2 small" role="alert">{{ assignmentError }}</p>
+            <p v-else-if="loadingDepartments" class="alert alert-light py-2 small" role="status">
+              Chargement des départements…
             </p>
-          </div>
-          <div class="eni-auth-showcase-content small">
-            Accès réservé aux comptes autorisés. Vos droits dépendent exclusivement de votre rôle et de votre mandat actif.
-          </div>
-        </aside>
-        <div class="eni-auth-form-pane">
-          <div class="login-brand">
-            <img class="login-logo" :src="eniLogo" alt="Logo officiel de l’ENI-ABT" />
-          </div>
-          <div class="card">
-            <h1 class="form-title">
-              <i class="fas fa-lock me-2" aria-hidden="true" />Connexion
-            </h1>
-            <div class="card-body">
-              <p class="text-muted small">Connectez-vous pour accéder à l’espace départemental.</p>
-              <PortalMismatchBanner v-if="portalMismatch" :mismatch="portalMismatch" @reset="disconnect" />
-              <p v-else-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
-              <p v-else-if="assignmentError" class="alert alert-danger py-2 small" role="alert">{{ assignmentError }}</p>
-              <p v-else-if="loadingDepartments" class="alert alert-light py-2 small" role="status">
-                Chargement des départements…
-              </p>
-              <form @submit.prevent="connect">
-                <div class="mb-3">
-                  <label class="form-label" for="department"><i class="fas fa-building me-2" aria-hidden="true" />Département</label>
-                  <select
-                    id="department"
-                    v-model="selectedDepartment"
-                    class="form-select"
-                    :disabled="loadingDepartments || !departments.length || loadingWorkspace"
-                    required
-                  >
-                    <option value="" disabled>Sélectionner un département</option>
-                    <option v-for="department in departments" :key="department.id" :value="department.id">
-                      {{ department.libelle }} · {{ department.code }}
-                    </option>
-                  </select>
-                </div>
-                <div class="mb-3">
-                  <label class="form-label" for="login"><i class="fas fa-address-card me-2" aria-hidden="true" />Identifiant</label>
-                  <input
-                    id="login"
-                    v-model="login"
-                    class="form-control"
-                    autocomplete="username"
-                    placeholder="Votre identifiant"
-                    required
-                  />
-                </div>
-                <div class="mb-3">
-                  <label class="form-label" for="password"><i class="fas fa-key me-2" aria-hidden="true" />Mot de passe</label>
-                  <input
-                    id="password"
-                    v-model="password"
-                    type="password"
-                    class="form-control"
-                    autocomplete="current-password"
-                    placeholder="Votre mot de passe"
-                    required
-                  />
-                </div>
-                <button
-                  class="btn btn-primary w-100"
-                  type="submit"
-                  :disabled="loadingWorkspace || loadingDepartments || !selectedDepartment"
+            <form @submit.prevent="connect">
+              <div class="mb-3">
+                <label class="form-label" for="department"><i class="fas fa-building me-2" aria-hidden="true" />Département</label>
+                <select
+                  id="department"
+                  v-model="selectedDepartment"
+                  class="form-select"
+                  :disabled="loadingDepartments || !departments.length || loadingWorkspace"
+                  required
                 >
-                  <i class="fas fa-sign-in-alt me-1" aria-hidden="true" />
-                  {{ loadingWorkspace ? 'Vérification…' : 'Accéder à mon espace' }}
-                </button>
-              </form>
-              <p class="small text-center mt-3 mb-0">
-                Vous êtes étudiant ?
-                <RouterLink to="/etudiant/demandes">Accéder à la connexion étudiant</RouterLink>
-              </p>
-              <PortalSwitcher />
-            </div>
+                  <option value="" disabled>Sélectionner un département</option>
+                  <option v-for="department in departments" :key="department.id" :value="department.id">
+                    {{ department.libelle }} · {{ department.code }}
+                  </option>
+                </select>
+              </div>
+              <div class="mb-3">
+                <label class="form-label" for="login"><i class="fas fa-address-card me-2" aria-hidden="true" />Identifiant</label>
+                <input
+                  id="login"
+                  v-model="login"
+                  class="form-control"
+                  autocomplete="username"
+                  placeholder="Votre identifiant"
+                  required
+                />
+              </div>
+              <div class="mb-3">
+                <label class="form-label" for="password"><i class="fas fa-key me-2" aria-hidden="true" />Mot de passe</label>
+                <input
+                  id="password"
+                  v-model="password"
+                  type="password"
+                  class="form-control"
+                  autocomplete="current-password"
+                  placeholder="Votre mot de passe"
+                  required
+                />
+              </div>
+              <button
+                class="btn btn-primary w-100"
+                type="submit"
+                :disabled="loadingWorkspace || loadingDepartments || !selectedDepartment"
+              >
+                <i class="fas fa-sign-in-alt me-1" aria-hidden="true" />
+                {{ loadingWorkspace ? 'Vérification…' : 'Accéder à mon espace' }}
+              </button>
+            </form>
+            <p class="small text-center mt-3 mb-0">
+              Vous êtes étudiant ?
+              <RouterLink to="/etudiant/demandes">Accéder à la connexion étudiant</RouterLink>
+            </p>
+            <PortalSwitcher />
           </div>
         </div>
       </div>
@@ -652,7 +636,7 @@ onMounted(async () => {
 
     <!-- Tableau de bord -->
     <template v-else-if="overview">
-      <div id="department-dashboard" class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+      <div id="department-dashboard" class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 no-print">
         <h1 v-if="activeSidebarItem === 'dashboard'" class="title-1 mb-0">Tableau de bord</h1>
         <h1 v-else-if="activeSidebarItem === 'assignments'" class="title-1 mb-0">Affectations pédagogiques</h1>
         <h1 v-else-if="activeSidebarItem === 'enrollment'" class="title-1 mb-0">Scolarité</h1>

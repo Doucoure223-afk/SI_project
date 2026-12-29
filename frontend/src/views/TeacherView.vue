@@ -2,9 +2,9 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { askConfirmation, watchFeedbackToast } from '../utils/feedback'
 import eniLogo from '../assets/eni-abt-logo.png'
-import activiteCampus from '../assets/campus/activite-nettoyage-campus.jpg'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
+import StateNotice from '../components/ui/StateNotice.vue'
 import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
 import PortalMismatchBanner from '../components/ui/PortalMismatchBanner.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
@@ -32,6 +32,7 @@ type GradeDraft = {
 const login = ref('')
 const password = ref('')
 const authenticated = ref(false)
+const restoringSession = ref(Boolean(restorePortalCredentials()))
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
@@ -255,9 +256,16 @@ async function connect() {
 
 onMounted(async () => {
   const restoredLogin = restorePortalCredentials()
-  if (!restoredLogin) return
+  if (!restoredLogin) {
+    restoringSession.value = false
+    return
+  }
   login.value = restoredLogin
-  await loadWorkspace()
+  try {
+    await loadWorkspace()
+  } finally {
+    restoringSession.value = false
+  }
 })
 
 async function openCourseRoster(course: TeacherCourse) {
@@ -562,47 +570,42 @@ function disconnect() {
       </ol>
     </nav>
 
-    <section v-if="!authenticated" class="sky-login-page">
-      <div class="eni-auth-grid">
-        <aside class="eni-auth-showcase" aria-label="Présentation de l’espace enseignant">
-          <img class="eni-campus-photo" :src="activiteCampus" alt="Activité sur le campus de l’ENI-ABT" />
-          <div class="eni-auth-showcase-content">
-            <span class="eni-auth-kicker">ENI-ABT · Espace enseignant</span>
-            <h2>Enseignements &amp; évaluations</h2>
-            <p class="mb-0">
-              Consultez vos cours affectés, votre emploi du temps, saisissez les notes d’évaluation
-              et soumettez vos relevés pour vérification départementale.
-            </p>
-          </div>
-          <div class="eni-auth-showcase-content small">
-            Les notes restent limitées à vos affectations pédagogiques et aux campagnes ouvertes.
-          </div>
-        </aside>
-        <div class="eni-auth-form-pane">
-          <div class="login-brand">
-            <img class="login-logo" :src="eniLogo" alt="Logo officiel de l’ENI-ABT" />
-          </div>
-          <div class="card">
-            <h1 class="form-title"><i class="fas fa-chalkboard-teacher me-2" aria-hidden="true" />Connexion — Espace enseignant</h1>
-            <div class="card-body">
-              <p class="text-muted small">Connectez-vous avec le compte lié à votre fiche enseignant.</p>
-              <PortalMismatchBanner v-if="portalMismatch" :mismatch="portalMismatch" @reset="disconnect" />
-              <p v-else-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
-              <form @submit.prevent="connect">
-                <div class="mb-3">
-                  <label class="form-label" for="teacher-login">Identifiant</label>
-                  <input id="teacher-login" v-model="login" class="form-control" autocomplete="username" placeholder="Votre identifiant" required />
-                </div>
-                <div class="mb-3">
-                  <label class="form-label" for="teacher-password">Mot de passe</label>
-                  <input id="teacher-password" v-model="password" class="form-control" type="password" autocomplete="current-password" placeholder="Votre mot de passe" required />
-                </div>
-                <button class="btn btn-primary w-100" type="submit" :disabled="loading">
-                  {{ loading ? 'Vérification…' : 'Accéder à mon espace' }}
-                </button>
-              </form>
-              <PortalSwitcher />
-            </div>
+    <section v-if="!authenticated && restoringSession" class="sky-panel my-4 mx-auto" style="max-width: 560px">
+      <StateNotice
+        kind="loading"
+        title="Restauration de votre session…"
+        message="Vérification de vos droits d’accès et rechargement de votre espace enseignant."
+      />
+    </section>
+
+    <section v-else-if="!authenticated" class="sky-login-page">
+      <div class="eni-auth-card-wrap">
+        <div class="login-brand">
+          <img class="login-logo" :src="eniLogo" alt="Logo officiel de l’ENI-ABT" />
+        </div>
+        <div class="card eni-auth-card">
+          <h1 class="form-title">
+            <span class="eni-auth-portal-badge">ENI-ABT · Espace enseignant</span>
+            <span class="d-block"><i class="fas fa-chalkboard-teacher me-2" aria-hidden="true" />Connexion — Espace enseignant</span>
+          </h1>
+          <div class="card-body">
+            <p class="text-muted small">Connectez-vous avec le compte lié à votre fiche enseignant.</p>
+            <PortalMismatchBanner v-if="portalMismatch" :mismatch="portalMismatch" @reset="disconnect" />
+            <p v-else-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
+            <form @submit.prevent="connect">
+              <div class="mb-3">
+                <label class="form-label" for="teacher-login">Identifiant</label>
+                <input id="teacher-login" v-model="login" class="form-control" autocomplete="username" placeholder="Votre identifiant" required />
+              </div>
+              <div class="mb-3">
+                <label class="form-label" for="teacher-password">Mot de passe</label>
+                <input id="teacher-password" v-model="password" class="form-control" type="password" autocomplete="current-password" placeholder="Votre mot de passe" required />
+              </div>
+              <button class="btn btn-primary w-100" type="submit" :disabled="loading">
+                {{ loading ? 'Vérification…' : 'Accéder à mon espace' }}
+              </button>
+            </form>
+            <PortalSwitcher />
           </div>
         </div>
       </div>

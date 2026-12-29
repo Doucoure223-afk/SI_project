@@ -34,6 +34,8 @@ const STATUS_LABELS: Record<string, string> = {
   NON_JUSTIFIEE: 'Non justifiée',
   REJETEE: 'Rejetée',
   REJETE: 'Rejeté',
+  NON_VALIDE: 'Non validé',
+  NON_VALIDEE: 'Non validée',
   CLOTUREE: 'Clôturée',
   CLOTURE: 'Clôturé',
   FERMEE: 'Fermée',
@@ -62,7 +64,7 @@ const toneClass = computed(() => {
   ) {
     return 'eni-badge eni-badge-warn'
   }
-  if (['REJETEE', 'REJETE', 'CLOTUREE', 'CLOTURE', 'FERMEE', 'INACTIF', 'ANNULEE', 'NON_JUSTIFIEE'].includes(normalized)) {
+  if (['REJETEE', 'REJETE', 'NON_VALIDE', 'NON_VALIDEE', 'CLOTUREE', 'CLOTURE', 'FERMEE', 'INACTIF', 'ANNULEE', 'NON_JUSTIFIEE'].includes(normalized)) {
     return 'eni-badge eni-badge-danger'
   }
   return 'eni-badge eni-badge-info'

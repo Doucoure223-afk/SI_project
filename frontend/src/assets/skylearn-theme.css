@@ -506,15 +506,43 @@ a:hover {
   padding: 2rem 1rem;
 }
 
-.eni-auth-grid {
-  width: min(980px, 100%);
-  display: grid;
-  grid-template-columns: 1.05fr 1fr;
+.sky-login-page {
+  min-height: calc(100vh - var(--sky-topbar-height) - 2rem);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem 1rem;
+  border-radius: var(--eni-radius);
+  background:
+    radial-gradient(circle at top right, rgba(201, 154, 46, 0.09), transparent 45%),
+    linear-gradient(180deg, #f5f7fb 0%, #e9eff7 100%);
+}
+
+.eni-auth-card-wrap {
+  width: min(460px, 100%);
+}
+
+.eni-auth-card {
   background: var(--eni-surface);
   border: 1px solid var(--eni-border);
-  border-radius: 0.5rem;
+  border-top: 4px solid var(--eni-navy-strong);
+  border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(15, 41, 68, 0.08);
   overflow: hidden;
-  box-shadow: 0 10px 30px rgba(15, 41, 68, 0.08);
+}
+
+.eni-auth-portal-badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  background: #eef3f9;
+  color: var(--eni-navy-strong);
+  border: 1px solid var(--eni-border);
+  margin-bottom: 0.65rem;
 }
 
 .eni-auth-showcase {
@@ -1190,27 +1218,60 @@ select.form-select::picker-icon {
 }
 
 @media print {
+  @page {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+
   #side-nav,
   #top-navbar,
   .eni-section-tabs,
   .breadcrumb,
+  .eni-toast-stack,
+  #__vue-devtools-container__,
+  .vue-devtools__anchor,
+  .vue-devtools-frame,
   .no-print {
     display: none !important;
   }
 
+  body {
+    background: #fff !important;
+  }
+
+  #main,
+  #main.toggle-active,
   .sky-main,
-  main {
+  main,
+  #main-content {
     margin-left: 0 !important;
-    padding: 0 !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    background: #fff !important;
   }
 
   .sky-panel {
     border: 0 !important;
     box-shadow: none !important;
     padding: 0 !important;
+    margin: 0 !important;
   }
 
   .table-responsive {
     overflow: visible !important;
+  }
+
+  .eni-printable-sheet table {
+    font-size: 0.72rem !important;
+    width: 100% !important;
+  }
+
+  .eni-printable-sheet th,
+  .eni-printable-sheet td {
+    padding: 0.25rem 0.35rem !important;
   }
 }

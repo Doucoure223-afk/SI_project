@@ -2,11 +2,11 @@
 import { computed, onMounted, ref } from 'vue'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
+import StateNotice from '../components/ui/StateNotice.vue'
 import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
 import PortalMismatchBanner from '../components/ui/PortalMismatchBanner.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 import eniLogo from '../assets/eni-abt-logo.png'
-import conferenceCampus from '../assets/campus/conference-eni-abt.jpg'
 import { formatDateFr, formatExchangeType, shortReference } from '../utils/formatters'
 import { askConfirmation, pushToast, watchFeedbackToast } from '../utils/feedback'
 import { resolvePortalMismatch, type PortalMismatchInfo } from '../utils/portalAuth'
@@ -31,6 +31,7 @@ import {
 const login = ref('')
 const password = ref('')
 const connected = ref(false)
+const restoringSession = ref(Boolean(restoreStudentPortalCredentials()))
 const loading = ref(false)
 const refreshingResults = ref(false)
 const error = ref('')
@@ -213,7 +214,10 @@ async function openStudentModule(key: typeof activeModule.value) {
 
 onMounted(async () => {
   const restoredLogin = restoreStudentPortalCredentials()
-  if (!restoredLogin) return
+  if (!restoredLogin) {
+    restoringSession.value = false
+    return
+  }
 
   login.value = restoredLogin
   loading.value = true
@@ -226,6 +230,7 @@ onMounted(async () => {
     error.value = reason instanceof Error ? reason.message : 'Restauration de la session impossible.'
   } finally {
     loading.value = false
+    restoringSession.value = false
   }
 })
 
@@ -543,6 +548,7 @@ function statusLabel(status: string) {
 
     <PageHeader
       v-if="connected"
+      class="no-print"
       title="Espace étudiant"
       subtitle="Demandes, emploi du temps confirmé et résultats publiés (non officiels en ligne)"
     />
@@ -567,51 +573,46 @@ function statusLabel(status: string) {
     <p v-if="error" class="alert alert-danger py-2" role="alert">{{ error }}</p>
     <p v-if="message" class="alert alert-success py-2" role="status">{{ message }}</p>
 
-    <section v-if="!connected" class="sky-login-page">
-      <div class="eni-auth-grid">
-        <aside class="eni-auth-showcase" aria-label="Présentation de l’espace étudiant">
-          <img class="eni-campus-photo" :src="conferenceCampus" alt="Conférence académique à l’ENI-ABT" />
-          <div class="eni-auth-showcase-content">
-            <span class="eni-auth-kicker">ENI-ABT · Espace étudiant</span>
-            <h2>Suivi de scolarité &amp; démarches</h2>
-            <p class="mb-0">
-              Consultez vos annonces départementales, votre emploi du temps confirmé, vos résultats publiés
-              et déposez vos demandes ou réclamations avec suivi en ligne.
-            </p>
-          </div>
-          <div class="eni-auth-showcase-content small">
-            Les relevés consultés en ligne sont informatifs ; seuls les résultats publiés par votre département sont affichés.
-          </div>
-        </aside>
-        <div class="eni-auth-form-pane">
-          <div class="login-brand">
-            <img class="login-logo" :src="eniLogo" alt="Logo officiel de l’ENI-ABT" />
-          </div>
-          <form class="card" @submit.prevent="connect">
-            <h1 class="form-title"><i class="fas fa-lock me-2" aria-hidden="true" />Connexion étudiant</h1>
-            <div class="card-body">
-              <p class="small text-muted">Utilisez les identifiants remis par l’administration.</p>
-              <PortalMismatchBanner v-if="portalMismatch" :mismatch="portalMismatch" @reset="disconnect" />
-              <label class="form-label" for="student-login">Identifiant</label>
-              <input id="student-login" v-model="login" class="form-control mb-3" autocomplete="username" required />
-              <label class="form-label" for="student-password">Mot de passe</label>
-              <input id="student-password" v-model="password" class="form-control mb-3" type="password" autocomplete="current-password" required />
-              <button class="btn btn-primary w-100" type="submit" :disabled="loading">
-                {{ loading ? 'Connexion…' : 'Se connecter' }}
-              </button>
-              <p class="small text-center mt-3 mb-0">
-                Vous êtes chef de département ?
-                <RouterLink to="/">Accéder à la connexion départementale</RouterLink>
-              </p>
-              <PortalSwitcher />
-            </div>
-          </form>
+    <section v-if="!connected && restoringSession" class="sky-panel my-4 mx-auto" style="max-width: 560px">
+      <StateNotice
+        kind="loading"
+        title="Restauration de votre session…"
+        message="Vérification de vos droits d’accès et rechargement de votre espace étudiant."
+      />
+    </section>
+
+    <section v-else-if="!connected" class="sky-login-page">
+      <div class="eni-auth-card-wrap">
+        <div class="login-brand">
+          <img class="login-logo" :src="eniLogo" alt="Logo officiel de l’ENI-ABT" />
         </div>
+        <form class="card eni-auth-card" @submit.prevent="connect">
+          <h1 class="form-title">
+            <span class="eni-auth-portal-badge">ENI-ABT · Espace étudiant</span>
+            <span class="d-block"><i class="fas fa-lock me-2" aria-hidden="true" />Connexion étudiant</span>
+          </h1>
+          <div class="card-body">
+            <p class="small text-muted">Utilisez les identifiants remis par l’administration.</p>
+            <PortalMismatchBanner v-if="portalMismatch" :mismatch="portalMismatch" @reset="disconnect" />
+            <label class="form-label" for="student-login">Identifiant</label>
+            <input id="student-login" v-model="login" class="form-control mb-3" autocomplete="username" placeholder="Votre identifiant" required />
+            <label class="form-label" for="student-password">Mot de passe</label>
+            <input id="student-password" v-model="password" class="form-control mb-3" type="password" autocomplete="current-password" placeholder="Votre mot de passe" required />
+            <button class="btn btn-primary w-100" type="submit" :disabled="loading">
+              {{ loading ? 'Connexion…' : 'Se connecter' }}
+            </button>
+            <p class="small text-center mt-3 mb-0">
+              Vous êtes chef de département ?
+              <RouterLink to="/">Accéder à la connexion départementale</RouterLink>
+            </p>
+            <PortalSwitcher />
+          </div>
+        </form>
       </div>
     </section>
 
     <section v-else-if="activeModule === 'requests'" class="row g-3">
-      <div class="col-lg-5">
+      <div class="col-lg-5 no-print">
         <form class="sky-panel h-100" @submit.prevent="submitRequest">
           <h2 class="h5">Déposer une demande</h2>
           <label class="form-label" for="request-type">Type de demande</label>
@@ -636,7 +637,7 @@ function statusLabel(status: string) {
         </form>
       </div>
 
-      <div class="col-lg-7">
+      <div class="col-lg-7 no-print">
         <section class="sky-panel h-100">
           <h2 class="h5">Historique de mes demandes</h2>
           <div v-if="requests.length" class="table-responsive">
@@ -668,7 +669,7 @@ function statusLabel(status: string) {
           <p v-else class="text-muted mb-0">Aucune demande déposée pour le moment.</p>
         </section>
       </div>
-      <div v-if="selectedRequest" class="col-12">
+      <div v-if="selectedRequest" class="col-12 no-print">
         <section class="sky-panel">
           <div class="d-flex justify-content-between align-items-center gap-2">
             <h2 class="h5 mb-0">Échanges — {{ selectedRequest.reference }}</h2>
@@ -719,7 +720,13 @@ function statusLabel(status: string) {
         </section>
       </div>
       <div class="col-12">
-        <section class="sky-panel">
+        <section class="sky-panel eni-printable-sheet">
+          <div class="eni-official-sheet-header d-none d-print-block">
+            <div class="small fw-semibold text-uppercase text-muted">
+              École Nationale d’Ingénieurs Abderhamane Baba Touré — ENI-ABT · Relevé de résultats en ligne (non officiel)
+            </div>
+            <h2 class="h5 mb-0 mt-1">Relevé de notes — {{ login }}</h2>
+          </div>
           <div class="d-flex justify-content-between align-items-center gap-2">
             <h2 class="h5 mb-0">Mes résultats publiés</h2>
             <div class="d-flex gap-2 no-print">
@@ -748,7 +755,7 @@ function statusLabel(status: string) {
           <div v-if="results.length" class="table-responsive">
             <table class="sky-table table table-sm align-middle">
               <thead>
-                <tr><th>Semestre</th><th>UE / Module</th><th>MCC</th><th>Examen</th><th>Finale /20</th><th>Coeff.</th><th>Crédits</th><th>Réclamation</th></tr>
+                <tr><th>Semestre</th><th>UE / Module</th><th>MCC</th><th>Examen</th><th>Finale /20</th><th>Coeff.</th><th>Crédits</th><th class="no-print">Réclamation</th></tr>
               </thead>
               <tbody>
                 <tr v-for="result in results" :key="result.result_id">
@@ -762,7 +769,7 @@ function statusLabel(status: string) {
                   <td><strong>{{ result.moyenne.toFixed(2) }}</strong></td>
                   <td>{{ result.coefficient }}</td>
                   <td>{{ result.credits_obtenus }}<span v-if="result.credits_prevus != null"> / {{ result.credits_prevus }}</span></td>
-                  <td>
+                  <td class="no-print">
                     <form
                       v-if="result.appeal_count === 0 && new Date(result.appeal_deadline).getTime() >= Date.now()"
                       class="d-flex flex-column gap-1"
@@ -783,8 +790,8 @@ function statusLabel(status: string) {
                         accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
                         @change="setAppealFile(result.result_id, $event)"
                       />
-                      <small class="text-muted">PDF, JPG ou PNG (10 Mo maximum).</small>
-                      <button class="btn btn-sm btn-outline-primary" type="submit">Envoyer</button>
+                      <small class="text-muted">PDF, JPG ou PNG (10 Mo max) · Recours jusqu’au {{ new Date(result.appeal_deadline).toLocaleDateString('fr-FR') }}.</small>
+                      <button class="btn btn-sm btn-outline-primary" type="submit">Signaler une erreur / Réclamer</button>
                     </form>
                     <span v-else-if="result.appeal_count > 0">Réclamation déposée</span>
                     <span v-else class="text-muted">Délai expiré</span>
@@ -796,7 +803,7 @@ function statusLabel(status: string) {
           <p v-else class="text-muted mb-0">Aucun résultat publié pour le moment.</p>
         </section>
       </div>
-      <div v-if="gradeAppeals.length" class="col-12">
+      <div v-if="gradeAppeals.length" class="col-12 no-print">
         <section class="sky-panel">
           <h2 class="h5">Suivi de mes réclamations</h2>
           <div class="table-responsive">

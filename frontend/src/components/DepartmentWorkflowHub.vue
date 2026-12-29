@@ -77,6 +77,7 @@ const prepareDeliberationOpen = ref(false)
 const coefficientsOpen = ref(false)
 const selectedAppeal = ref<GradeAppeal | null>(null)
 const proclamation = ref<DepartmentProclamation | null>(null)
+const selectedProclamationStudent = ref<DepartmentProclamation['students'][number] | null>(null)
 const proclamationSearch = ref('')
 const loadingProclamation = ref(false)
 const filteredProclamationStudents = computed(() => {
@@ -95,6 +96,9 @@ function studentModuleResult(
 }
 async function openProclamation(deliberation: GradeDeliberation) {
   loadingProclamation.value = true
+  selectedProclamationStudent.value = null
+  prepareDeliberationOpen.value = false
+  coefficientsOpen.value = false
   error.value = ''
   try {
     proclamation.value = await departmentWorkflowApi.proclamation(props.departmentId, deliberation.id)
@@ -925,7 +929,7 @@ watch(selectedSemesterId, loadCurriculum)
 <template>
   <section id="department-workflow-panel" class="department-workflows">
     <section v-if="activeModule" class="sky-panel workflow-content mt-3" aria-live="polite">
-      <div class="d-flex justify-content-between align-items-start gap-2 mb-3">
+      <div class="d-flex justify-content-between align-items-start gap-2 mb-3 no-print">
         <div>
           <div class="table-title mb-1">{{ modules.find((item) => item.key === activeModule)?.title }}</div>
           <p class="small text-muted mb-0">{{ report?.department.label ?? 'Département' }} · Données synchronisées en temps réel</p>
@@ -967,9 +971,9 @@ watch(selectedSemesterId, loadCurriculum)
           <button class="btn btn-outline-secondary btn-sm" type="button" @click="activeModule = null; emit('close')">Retour au tableau de bord</button>
         </div>
       </div>
-      <p v-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
-      <p v-if="notice" class="alert alert-success py-2 small" role="status">{{ notice }}</p>
-      <p v-if="loading" class="text-muted small" role="status">Chargement des données…</p>
+      <p v-if="error" class="alert alert-danger py-2 small no-print" role="alert">{{ error }}</p>
+      <p v-if="notice" class="alert alert-success py-2 small no-print" role="status">{{ notice }}</p>
+      <p v-if="loading" class="text-muted small no-print" role="status">Chargement des données…</p>
 
       <template v-if="activeModule === 'campaigns'">
         <div class="eni-step-strip mb-3" aria-label="État du circuit des notes">
@@ -1381,7 +1385,7 @@ watch(selectedSemesterId, loadCurriculum)
       </template>
 
       <template v-else-if="activeModule === 'deliberations'">
-        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 no-print">
           <p class="small text-muted mb-0">
             Consultez les délibérations effectuées ou préparez une nouvelle session pour un semestre.
           </p>
@@ -1414,7 +1418,7 @@ watch(selectedSemesterId, loadCurriculum)
           </div>
         </div>
 
-        <form v-if="prepareDeliberationOpen" class="workflow-form mb-3" @submit.prevent="calculateDeliberation">
+        <form v-if="prepareDeliberationOpen" class="workflow-form mb-3 no-print" @submit.prevent="calculateDeliberation">
           <h3 class="h6">Préparer une nouvelle délibération</h3>
           <div class="row g-2 align-items-end">
             <div class="col-md-4">
@@ -1441,7 +1445,7 @@ watch(selectedSemesterId, loadCurriculum)
           <p class="form-hint mb-0">Le calcul est refusé si des coefficients ou notes d’évaluation validées manquent.</p>
         </form>
 
-        <section v-if="coefficientsOpen" class="workflow-form mb-3">
+        <section v-if="coefficientsOpen" class="workflow-form mb-3 no-print">
           <h3 class="h6">Coefficients de la maquette</h3>
           <label class="mb-2" style="max-width: 320px">Semestre
             <select v-model="selectedSemesterId" class="form-select form-select-sm">
@@ -1480,7 +1484,107 @@ watch(selectedSemesterId, loadCurriculum)
           <p v-else class="small text-muted mb-0">Aucun module dans ce semestre.</p>
         </section>
 
-        <template v-if="proclamation">
+        <template v-if="proclamation && selectedProclamationStudent">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 no-print">
+            <button class="btn btn-outline-secondary btn-sm" type="button" @click="selectedProclamationStudent = null">
+              ← Retour à la proclamation globale
+            </button>
+            <button class="btn btn-primary btn-sm" type="button" @click="printProclamation">
+              <i class="fas fa-print me-1" aria-hidden="true" />Imprimer le relevé / PDF
+            </button>
+          </div>
+
+          <div class="eni-printable-sheet">
+          <div class="eni-official-sheet-header">
+            <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+              <div>
+                <div class="small fw-semibold text-uppercase text-muted">
+                  École Nationale d’Ingénieurs Abderhamane Baba Touré — ENI-ABT · Direction Générale
+                </div>
+                <h3 class="h5 mb-1 mt-1">
+                  Relevé de notes individuel — {{ proclamation.deliberation.annee }}
+                </h3>
+                <div class="small text-muted">
+                  D.E.R. {{ proclamation.deliberation.departement }} · {{ proclamation.deliberation.semestre_libelle }} ({{ proclamation.deliberation.semestre }})
+                </div>
+              </div>
+              <StatusBadge :status="proclamation.deliberation.statut" />
+            </div>
+            <div class="mt-3 pt-2 border-top d-flex flex-wrap gap-4 small">
+              <div><span class="text-muted">Étudiant :</span> <strong>{{ selectedProclamationStudent.nom }} {{ selectedProclamationStudent.prenoms }}</strong></div>
+              <div><span class="text-muted">Matricule :</span> <strong class="eni-ref-code">{{ selectedProclamationStudent.matricule }}</strong></div>
+              <div><span class="text-muted">Décision semestre :</span> <StatusBadge :status="selectedProclamationStudent.statut" /></div>
+            </div>
+          </div>
+
+          <div class="eni-kpi-grid mb-3">
+            <article class="eni-kpi-card">
+              <div class="eni-kpi-label">Moyenne du semestre</div>
+              <div class="eni-kpi-value">
+                {{ selectedProclamationStudent.moyenne_semestre != null ? selectedProclamationStudent.moyenne_semestre.toFixed(2) : '—' }}
+                <span class="fs-6 fw-normal text-muted">/ 20</span>
+              </div>
+            </article>
+            <article class="eni-kpi-card is-gold">
+              <div class="eni-kpi-label">Crédits obtenus</div>
+              <div class="eni-kpi-value">{{ selectedProclamationStudent.credits_obtenus }} / {{ selectedProclamationStudent.credits_prevus }}</div>
+            </article>
+            <article class="eni-kpi-card is-success">
+              <div class="eni-kpi-label">Reste à obtenir</div>
+              <div class="eni-kpi-value">{{ selectedProclamationStudent.reste_credits }}</div>
+            </article>
+          </div>
+
+          <div class="table-responsive">
+            <table class="sky-table table table-sm table-bordered align-middle mb-0">
+              <thead>
+                <tr>
+                  <th>UE</th>
+                  <th>Module (EC)</th>
+                  <th class="text-center">MCC</th>
+                  <th class="text-center">NEF</th>
+                  <th class="text-center">Moyenne / 20</th>
+                  <th class="text-center">Coeff.</th>
+                  <th class="text-center">Crédits</th>
+                  <th class="text-center">Observation</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="mod in proclamation.modules" :key="mod.ue_element_id">
+                  <td>
+                    <strong>{{ mod.code_ue }}</strong>
+                    <div class="small text-muted">{{ mod.ue_intitule }}</div>
+                  </td>
+                  <td>{{ mod.code_ec }} · {{ mod.ec_intitule }}</td>
+                  <td class="text-center">{{ studentModuleResult(selectedProclamationStudent, mod.ue_element_id)?.mcc?.toFixed(2) ?? '—' }}</td>
+                  <td class="text-center">{{ studentModuleResult(selectedProclamationStudent, mod.ue_element_id)?.nef?.toFixed(2) ?? '—' }}</td>
+                  <td class="text-center fw-bold">{{ studentModuleResult(selectedProclamationStudent, mod.ue_element_id)?.moyenne?.toFixed(2) ?? '—' }}</td>
+                  <td class="text-center">{{ mod.coefficient }}</td>
+                  <td class="text-center">
+                    {{ studentModuleResult(selectedProclamationStudent, mod.ue_element_id)?.credits_obtenus ?? 0 }} / {{ mod.credits_prevus }}
+                  </td>
+                  <td class="text-center">
+                    <StatusBadge
+                      v-if="studentModuleResult(selectedProclamationStudent, mod.ue_element_id)"
+                      :status="studentModuleResult(selectedProclamationStudent, mod.ue_element_id)!.statut_validation"
+                    />
+                    <span v-else>—</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="eni-official-sheet-footer">
+            <div class="text-end small">
+              <div>Bamako, le {{ new Date().toLocaleDateString('fr-FR') }}</div>
+              <div class="fw-semibold mt-1">Le Chef de D.E.R. {{ proclamation.deliberation.departement_code }}</div>
+            </div>
+          </div>
+          </div>
+        </template>
+
+        <template v-else-if="proclamation">
           <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 no-print">
             <button class="btn btn-outline-secondary btn-sm" type="button" @click="proclamation = null">
               ← Retour aux délibérations
@@ -1503,6 +1607,7 @@ watch(selectedSemesterId, loadCurriculum)
             </div>
           </div>
 
+          <div class="eni-printable-sheet">
           <div class="eni-official-sheet-header">
             <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
               <div>
@@ -1534,6 +1639,7 @@ watch(selectedSemesterId, loadCurriculum)
                   <th rowspan="2" class="text-center">Crédits obtenus</th>
                   <th rowspan="2" class="text-center">Reste</th>
                   <th rowspan="2" class="text-center">Moyenne</th>
+                  <th rowspan="2" class="text-center no-print">Relevé</th>
                 </tr>
                 <tr>
                   <template v-for="mod in proclamation.modules" :key="`${mod.ue_element_id}-sub`">
@@ -1569,6 +1675,11 @@ watch(selectedSemesterId, loadCurriculum)
                   <td class="text-center fw-semibold">{{ st.credits_obtenus }}</td>
                   <td class="text-center">{{ st.reste_credits }}</td>
                   <td class="text-center fw-bold">{{ st.moyenne_semestre != null ? st.moyenne_semestre.toFixed(2) : '—' }}</td>
+                  <td class="text-center no-print">
+                    <button class="btn btn-sm btn-outline-primary" type="button" @click="selectedProclamationStudent = st">
+                      Relevé
+                    </button>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -1580,6 +1691,7 @@ watch(selectedSemesterId, loadCurriculum)
               <div>Bamako, le {{ new Date().toLocaleDateString('fr-FR') }}</div>
               <div class="fw-semibold mt-1">Le Chef de D.E.R. {{ proclamation.deliberation.departement_code }}</div>
             </div>
+          </div>
           </div>
         </template>
 
