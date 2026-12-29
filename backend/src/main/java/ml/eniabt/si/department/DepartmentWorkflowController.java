@@ -16,7 +16,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
@@ -428,6 +431,178 @@ public class DepartmentWorkflowController {
     return Map.of("created", created, "skipped", skipped, "hasTp", hasTp);
   }
 
+  @GetMapping("/evaluations/{evaluationId}/modele")
+  public ResponseEntity<byte[]> downloadEvaluationTemplate(
+      @PathVariable UUID departmentId,
+      @PathVariable UUID evaluationId,
+      Authentication authentication) {
+    verifyDepartmentAccess(departmentId, authentication);
+    var metaRows = jdbc.queryForList("""
+        select ev.id, ev.libelle, ev.bareme, ev.session, te.code as type_code,
+               ec.code_ec, ec.intitule as ec_intitule, pp.code as programme_code,
+               ae.ue_element_id
+        from evaluation ev
+        join type_evaluation te on te.id = ev.type_evaluation_id
+        join affectation_enseignement ae on ae.id = ev.affectation_id
+        join ue_element ue on ue.id = ae.ue_element_id
+        join element_constitutif ec on ec.id = ue.ec_id
+        join programme_ue pu on pu.id = ue.programme_ue_id
+        join programme_pedagogique pp on pp.id = pu.programme_id
+        join filiere f on f.id = pp.filiere_id
+        where ev.id = ? and f.departement_id = ?
+        """, evaluationId, departmentId);
+    if (metaRows.isEmpty()) {
+      throw notFound("Évaluation introuvable dans ce département.");
+    }
+    var meta = metaRows.getFirst();
+    UUID ueElementId = (UUID) meta.get("ue_element_id");
+    var students = jdbc.queryForList("""
+        select e.matricule, e.nom, e.prenoms, n.valeur as score
+        from inscription_ec ie
+        join inscription_pedagogique ip on ip.id = ie.inscription_id
+        join etudiant e on e.id = ip.etudiant_id
+        left join note n on n.inscription_ec_id = ie.id and n.evaluation_id = ? and n.composante_id is null
+        where ie.ue_element_id = ? and ip.statut = 'VALIDEE' and ie.statut in ('INSCRIT', 'INSCRITE', 'VALIDEE')
+        order by e.nom, e.prenoms, e.matricule
+        """, evaluationId, ueElementId);
+    var csv = new StringBuilder("\uFEFF");
+    csv.append("#ENI_ABT_MODELE_V1;evaluation_id=").append(evaluationId)
+        .append(";programme=").append(meta.get("programme_code"))
+        .append(";ec=").append(meta.get("code_ec"))
+        .append(";composant=").append(meta.get("type_code"))
+        .append(";bareme=").append(meta.get("bareme"))
+        .append("\n");
+    csv.append("matricule;note_sur_20;nom;prenoms\n");
+    for (var row : students) {
+      csv.append(csvCell(row.get("matricule"))).append(";")
+          .append(row.get("score") == null ? "" : row.get("score")).append(";")
+          .append(csvCell(row.get("nom"))).append(";")
+          .append(csvCell(row.get("prenoms"))).append("\n");
+    }
+    String filename = ("modele-" + meta.get("code_ec") + "-" + meta.get("type_code") + ".csv")
+        .replaceAll("[^A-Za-z0-9._-]", "_");
+    return ResponseEntity.ok()
+        .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
+        .contentType(MediaType.parseMediaType("text/csv; charset=UTF-8"))
+        .body(csv.toString().getBytes(StandardCharsets.UTF_8));
+  }
+
+  @PostMapping(value = "/evaluations/{evaluationId}/import/preview", consumes = "multipart/form-data")
+  public Map<String, Object> previewImportGrades(
+      @PathVariable UUID departmentId,
+      @PathVariable UUID evaluationId,
+      @RequestPart("file") MultipartFile file,
+      Authentication authentication) throws IOException {
+    verifyDepartmentAccess(departmentId, authentication);
+    if (file.isEmpty() || file.getSize() > MAX_IMPORT_BYTES) {
+      throw badRequest("Le fichier CSV doit être non vide et ne pas dépasser 5 Mio.");
+    }
+    String originalName = file.getOriginalFilename();
+    if (originalName == null || !originalName.toLowerCase().endsWith(".csv")) {
+      throw badRequest("Seuls les fichiers .csv sont acceptés.");
+    }
+    var evalRows = jdbc.queryForList("""
+        select ev.id, ev.bareme from evaluation ev
+        join affectation_enseignement ae on ae.id = ev.affectation_id
+        join ue_element ue on ue.id = ae.ue_element_id
+        join programme_ue pu on pu.id = ue.programme_ue_id
+        join programme_pedagogique p on p.id = pu.programme_id
+        join filiere f on f.id = p.filiere_id
+        where ev.id = ? and f.departement_id = ?
+        """, evaluationId, departmentId);
+    if (evalRows.isEmpty()) throw notFound("Évaluation introuvable dans ce département.");
+    BigDecimal bareme = (BigDecimal) evalRows.getFirst().get("bareme");
+
+    List<Map<String, Object>> blockingErrors = new ArrayList<>();
+    List<Map<String, Object>> warnings = new ArrayList<>();
+    List<Map<String, Object>> previewRows = new ArrayList<>();
+    var seenMatricules = new java.util.HashSet<String>();
+    int lineNumber = 0;
+    for (String line : new String(file.getBytes(), StandardCharsets.UTF_8).replace("\uFEFF", "").split("\\R")) {
+      lineNumber++;
+      if (line.isBlank() || line.trim().startsWith("#")) continue;
+      List<String> cells = parseCsvLine(line);
+      String matricule = cells.isEmpty() ? "" : cells.getFirst().trim();
+      if ("matricule".equalsIgnoreCase(matricule)) continue;
+      if (cells.size() >= 2 && !cells.get(1).trim().matches("-?\\d+(?:[.,]\\d+)?") && previewRows.isEmpty() && blockingErrors.isEmpty() && lineNumber <= 2) {
+        continue;
+      }
+      boolean lineHasError = false;
+      String nom = "";
+      String prenoms = "";
+      if (matricule.isBlank()) {
+        blockingErrors.add(Map.of("line", lineNumber, "message", "Matricule manquant."));
+        lineHasError = true;
+      } else {
+        if (!seenMatricules.add(matricule.toUpperCase(Locale.ROOT))) {
+          blockingErrors.add(Map.of("line", lineNumber, "message", "Doublon pour le matricule " + matricule + "."));
+          lineHasError = true;
+        }
+        var studentRows = jdbc.queryForList("""
+            select e.nom, e.prenoms, ie.id as inscription_ec_id
+            from etudiant e
+            left join inscription_pedagogique ip on ip.etudiant_id = e.id and ip.statut = 'VALIDEE'
+            left join inscription_ec ie on ie.inscription_id = ip.id and ie.ue_element_id = (
+              select ae.ue_element_id from evaluation ev join affectation_enseignement ae on ae.id = ev.affectation_id where ev.id = ?
+            )
+            where e.matricule = ?
+            """, evaluationId, matricule);
+        if (studentRows.isEmpty()) {
+          blockingErrors.add(Map.of("line", lineNumber, "message", "Matricule inconnu : " + matricule + "."));
+          lineHasError = true;
+        } else {
+          var st = studentRows.getFirst();
+          nom = String.valueOf(st.get("nom"));
+          prenoms = String.valueOf(st.get("prenoms"));
+          if (st.get("inscription_ec_id") == null) {
+            blockingErrors.add(Map.of("line", lineNumber, "message", matricule + " n’est pas inscrit activement à cet EC."));
+            lineHasError = true;
+          }
+        }
+      }
+
+      String labelRef = matricule.isBlank() ? "cette ligne" : matricule;
+      BigDecimal value = null;
+      if (cells.size() < 2 || cells.get(1).trim().isBlank()) {
+        warnings.add(Map.of("line", lineNumber, "message", "Note vide ignorée pour " + labelRef + "."));
+      } else {
+        try {
+          value = new BigDecimal(cells.get(1).trim().replace(',', '.'));
+          if (value.signum() < 0 || value.compareTo(bareme) > 0) {
+            blockingErrors.add(Map.of("line", lineNumber, "message", "Note hors barème (0 à " + bareme + ") pour " + labelRef + "."));
+            lineHasError = true;
+          }
+        } catch (NumberFormatException ignored) {
+          blockingErrors.add(Map.of("line", lineNumber, "message", "Note invalide pour " + labelRef + "."));
+          lineHasError = true;
+        }
+      }
+
+      if (!lineHasError && value != null) {
+        previewRows.add(Map.of(
+            "line", lineNumber,
+            "matricule", matricule,
+            "nom", nom,
+            "prenoms", prenoms,
+            "score", value));
+      }
+    }
+    return Map.of(
+        "validCount", previewRows.size(),
+        "blockingErrors", blockingErrors,
+        "warnings", warnings,
+        "previewRows", previewRows);
+  }
+
+  private String csvCell(Object value) {
+    if (value == null) return "";
+    String text = String.valueOf(value);
+    if (text.contains(";") || text.contains("\"") || text.contains("\n")) {
+      return "\"" + text.replace("\"", "\"\"") + "\"";
+    }
+    return text;
+  }
+
   @PostMapping(value = "/evaluations/{evaluationId}/import", consumes = "multipart/form-data")
   @Transactional
   public Map<String, Object> importGrades(
@@ -483,8 +658,9 @@ public class DepartmentWorkflowController {
     int lineNumber = 0;
     for (String line : new String(bytes, StandardCharsets.UTF_8).replace("\uFEFF", "").split("\\R")) {
       lineNumber++;
-      if (line.isBlank()) continue;
+      if (line.isBlank() || line.trim().startsWith("#")) continue;
       List<String> cells = parseCsvLine(line);
+      if ("matricule".equalsIgnoreCase(cells.isEmpty() ? "" : cells.getFirst().trim())) continue;
       if (lineNumber == 1 && cells.size() >= 2
           && !cells.get(1).trim().matches("-?\\d+(?:[.,]\\d+)?")) continue;
       String matricule = cells.isEmpty() ? "" : cells.getFirst().trim();

@@ -264,6 +264,8 @@ const openCampaignCount = computed(() =>
   campaigns.value.filter((c) => c.statut === 'OUVERTE').length,
 )
 const importFile = ref<File | null>(null)
+const departmentImportPreview = ref<Awaited<ReturnType<typeof departmentWorkflowApi.previewImportGrades>> | null>(null)
+const previewingImport = ref(false)
 const planningForm = ref({
   academicYearId: '',
   promotionId: '',
@@ -622,8 +624,23 @@ function launchCourseEvaluationBundle() {
   )
 }
 
-function setSelectedFile(event: Event) {
+async function setSelectedFile(event: Event) {
   importFile.value = (event.target as HTMLInputElement).files?.[0] ?? null
+  departmentImportPreview.value = null
+  if (!importFile.value || !importForm.value.evaluationId) return
+  previewingImport.value = true
+  error.value = ''
+  try {
+    departmentImportPreview.value = await departmentWorkflowApi.previewImportGrades(
+      props.departmentId,
+      importForm.value.evaluationId,
+      importFile.value,
+    )
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Analyse du fichier impossible.'
+  } finally {
+    previewingImport.value = false
+  }
 }
 
 function uploadGrades() {
@@ -633,12 +650,16 @@ function uploadGrades() {
   }
   const selectedFile = importFile.value
   void perform(
-    () => departmentWorkflowApi.importGrades(
-      props.departmentId,
-      importForm.value.evaluationId,
-      importForm.value.campaignId,
-      selectedFile,
-    ),
+    async () => {
+      await departmentWorkflowApi.importGrades(
+        props.departmentId,
+        importForm.value.evaluationId,
+        importForm.value.campaignId,
+        selectedFile,
+      )
+      importFile.value = null
+      departmentImportPreview.value = null
+    },
     'Fichier traité. La soumission attend la validation académique.',
   )
 }
@@ -1036,16 +1057,55 @@ watch(selectedSemesterId, loadCurriculum)
                   </select>
                 </label>
                 <label class="col-md-6">Évaluation
-                  <select v-model="importForm.evaluationId" class="form-select form-select-sm" required>
+                  <select v-model="importForm.evaluationId" class="form-select form-select-sm" required @change="departmentImportPreview = null">
                     <option value="" disabled>Choisir une évaluation</option>
                     <option v-for="evaluation in evaluations" :key="evaluation.id" :value="evaluation.id">{{ evaluation.course_code }} · {{ evaluation.libelle }}</option>
                   </select>
                 </label>
               </div>
-              <label>Feuille de notes CSV (matricule, note)
+              <div class="d-flex flex-wrap gap-2">
+                <button
+                  class="btn btn-outline-secondary btn-sm"
+                  type="button"
+                  :disabled="!importForm.evaluationId"
+                  @click="departmentWorkflowApi.downloadEvaluationTemplate(departmentId, importForm.evaluationId)"
+                >
+                  <i class="fas fa-download me-1" aria-hidden="true" />Télécharger le modèle CSV
+                </button>
+              </div>
+              <label>Feuille de notes CSV (matricule ; note)
                 <input class="form-control form-control-sm" type="file" accept=".csv,text/csv" required @change="setSelectedFile" />
               </label>
-              <button class="btn btn-primary btn-sm" type="submit" :disabled="saving || !importFile">Importer et soumettre</button>
+              <p v-if="previewingImport" class="small text-muted mb-0">Analyse du fichier en cours…</p>
+              <div v-if="departmentImportPreview" class="p-2 border rounded bg-light small">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                  <strong>Aperçu : {{ departmentImportPreview.validCount }} note(s) valide(s)</strong>
+                  <button type="button" class="btn btn-sm btn-link p-0" @click="departmentImportPreview = null">Fermer</button>
+                </div>
+                <ul v-if="departmentImportPreview.blockingErrors.length" class="text-danger mb-1">
+                  <li v-for="(err, idx) in departmentImportPreview.blockingErrors" :key="idx">Ligne {{ err.line }} : {{ err.message }}</li>
+                </ul>
+                <ul v-if="departmentImportPreview.warnings.length" class="text-warning mb-1">
+                  <li v-for="(w, idx) in departmentImportPreview.warnings" :key="idx">Ligne {{ w.line }} : {{ w.message }}</li>
+                </ul>
+                <div v-if="departmentImportPreview.previewRows.length" class="table-responsive" style="max-height: 160px">
+                  <table class="table table-sm mb-0">
+                    <thead><tr><th>Matricule</th><th>Étudiant</th><th>Note</th></tr></thead>
+                    <tbody>
+                      <tr v-for="r in departmentImportPreview.previewRows" :key="r.matricule">
+                        <td>{{ r.matricule }}</td>
+                        <td>{{ r.nom }} {{ r.prenoms }}</td>
+                        <td><strong>{{ r.score }}</strong></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <button
+                class="btn btn-primary btn-sm"
+                type="submit"
+                :disabled="saving || !importFile || (departmentImportPreview != null && (departmentImportPreview.blockingErrors.length > 0 || departmentImportPreview.validCount === 0))"
+              >Importer et soumettre</button>
             </form>
           </div>
           <div class="col-lg-7">

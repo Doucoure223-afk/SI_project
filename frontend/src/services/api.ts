@@ -872,6 +872,35 @@ export const departmentWorkflowApi = {
       method: 'POST',
       body: JSON.stringify(input),
     }),
+  downloadEvaluationTemplate: async (id: string, evaluationId: string) => {
+    const response = await fetch(`${apiUrl}/departements/${id}/evaluations/${evaluationId}/modele`, {
+      headers: authorization ? { Authorization: authorization } : {},
+    })
+    if (!response.ok) throw new Error(extractErrorMessage(await response.text(), response.status))
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `modele-notes-${evaluationId.slice(0, 8)}.csv`
+    link.click()
+    URL.revokeObjectURL(url)
+  },
+  previewImportGrades: async (id: string, evaluationId: string, file: File) => {
+    const data = new FormData()
+    data.append('file', file)
+    const response = await fetch(`${apiUrl}/departements/${id}/evaluations/${evaluationId}/import/preview`, {
+      method: 'POST',
+      headers: authorization ? { Authorization: authorization } : {},
+      body: data,
+    })
+    if (!response.ok) throw new Error(extractErrorMessage(await response.text(), response.status))
+    return response.json() as Promise<{
+      validCount: number
+      blockingErrors: { line: number; message: string }[]
+      warnings: { line: number; message: string }[]
+      previewRows: { line: number; matricule: string; nom: string; prenoms: string; score: number }[]
+    }>
+  },
   importGrades: async (id: string, evaluationId: string, campaignId: string, file: File) => {
     const data = new FormData()
     data.append('file', file)
