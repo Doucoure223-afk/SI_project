@@ -1,6 +1,6 @@
 # Recette Accessibilité WCAG 2.2, Responsive et Non-Régression (Stage 06)
 
-**Date :** 2026-12-22  
+**Date :** 2026-12-22
 **Périmètre :** `06_ACCESSIBILITE_RESPONSIVE_ET_COMPORTEMENTS.md` + `06_UX06_RECETTE_ACCESSIBILITE_ET_NON_REGRESSION.md`
 
 ---

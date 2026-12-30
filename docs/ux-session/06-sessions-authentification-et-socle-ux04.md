@@ -1,6 +1,6 @@
 # Architecture des sessions, restauration après rafraîchissement (F5) et socle UX04
 
-**Date :** 2026-12-22  
+**Date :** 2026-12-22
 **Périmètre :** `04_SESSIONS_AUTHENTIFICATION_ET_RESTAURATION_ETAT.md` + `04_UX04_SHELL_FRONTEND_ET_COMPOSANTS_PARTAGES.md`
 
 ---

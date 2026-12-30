@@ -1,6 +1,6 @@
 # Synthèse finale — Chantier IHM & Ergonomie SI ENI-ABT (Stages 00 à 09)
 
-**Date :** 2026-12-22  
+**Date :** 2026-12-22
 **Dépôt Git :** `03_PROJET_GIT_CLONE` (`https://github.com/Doucoure223-afk/SI_project.git`, branche `master`)
 
 ---

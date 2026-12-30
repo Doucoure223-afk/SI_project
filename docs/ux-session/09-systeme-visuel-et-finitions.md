@@ -1,6 +1,6 @@
 # Système visuel, micro-interactions et finitions (Stage 07)
 
-**Date :** 2026-12-22  
+**Date :** 2026-12-22
 **Périmètre :** `07_SYSTEME_VISUEL_MICROINTERACTIONS_ET_FINITIONS.md`
 
 ---

@@ -1,6 +1,6 @@
 # 02 — Matrice des anomalies ergonomiques et UX/UI (SI ENI-ABT)
 
-**Date :** 2026-12-22  
+**Date :** 2026-12-22
 **Référentiels appliqués :** Cours IHM ENI-ABT (`Interface Homme Machine part 1.pdf` p. 10–31, `TD1 IHM 2026.pdf`), ISO 9241-110:2020, WCAG 2.2 AA, NN/g.
 
 | ID | Page / Composant | Profil | Constat | Preuve | Gravité | Cause probable | Recommandation | Dépendances | Statut | Test de validation |

@@ -1,6 +1,6 @@
 # 04 — Principes de conception retenus pour le chantier UX/UI ENI-ABT
 
-**Date :** 2026-12-22  
+**Date :** 2026-12-22
 **Sources :** `02_REFERENTIEL_ERGONOMIQUE_ENI_ABT.md` (P000), `Interface Homme Machine part 1.pdf` (p. 10–31), ISO 9241-110:2020, WCAG 2.2 AA.
 
 ---

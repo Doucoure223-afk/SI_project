@@ -1,6 +1,6 @@
 # Plan de tests, matrice de recette et non-régression (Stage 08)
 
-**Date :** 2026-12-22  
+**Date :** 2026-12-22
 **Périmètre :** `08_PLAN_TESTS_RECETTE_ET_NON_REGRESSION.md`
 
 ---

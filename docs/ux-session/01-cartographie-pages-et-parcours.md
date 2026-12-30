@@ -1,6 +1,6 @@
 # 01 — Cartographie des pages, profils et parcours (SI ENI-ABT)
 
-**Date :** 2026-12-22  
+**Date :** 2026-12-22
 **Périmètre :** `03_PROJET_GIT_CLONE/frontend/` et `03_PROJET_GIT_CLONE/backend/` (état réel observé, sans modification de code).
 
 ---

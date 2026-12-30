@@ -1,6 +1,6 @@
 # Matrice — Navigation, recherche, listes d'étudiants et exports
 
-**Date :** 2026-12-22  
+**Date :** 2026-12-22
 **Périmètre :** Prompt `03_NAVIGATION_RECHERCHE_LISTES_ET_EXPORTS.md`
 
 ---

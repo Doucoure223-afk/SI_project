@@ -1,6 +1,6 @@
 # Messages, dialogues accessibles, guidage et refonte progressive (Stage 05)
 
-**Date :** 2026-12-22  
+**Date :** 2026-12-22
 **Périmètre :** `05_MESSAGES_DIALOGUES_GUIDAGE_ET_PREVENTION_ERREURS.md` + `05_UX05_REDESIGN_PROGRESSIF_PAR_PROFIL_ET_MODULE.md`
 
 ---
