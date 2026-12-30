@@ -47,3 +47,33 @@ export function shortReference(value?: string | null, max = 16): string {
   if (value.length <= max) return value
   return `${value.slice(0, max - 1)}…`
 }
+
+const DUTY_LABELS: Record<string, string> = {
+  COORDINATOR: 'Coordinateur',
+  LECTURER: 'Enseignant',
+  ASSISTANT: 'Assistant',
+  OTHER: 'Autre',
+}
+
+export function formatDutyLabel(duty?: string | null): string {
+  if (!duty) return '—'
+  return DUTY_LABELS[duty.trim().toUpperCase()] ?? duty
+}
+
+const EXCHANGE_TYPE_LABELS: Record<string, string> = {
+  MESSAGE: 'Message',
+  COMPLEMENT: 'Demande de complément',
+  DECISION: 'Décision',
+  REPONSE: 'Réponse',
+}
+
+export function formatExchangeType(kind?: string | null): string {
+  if (!kind) return 'Échange'
+  return EXCHANGE_TYPE_LABELS[kind.trim().toUpperCase()] ?? kind.replace(/_/g, ' ').toLowerCase()
+}
+
+export function formatColumnLabel(name?: string | null): string {
+  if (!name) return ''
+  const clean = name.replace(/_/g, ' ').trim()
+  return clean.charAt(0).toUpperCase() + clean.slice(1)
+}

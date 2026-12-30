@@ -179,4 +179,46 @@ describe('DepartmentEnrollmentHub', () => {
     expect(wrapper.get('[role="dialog"]').text()).toContain('FICHE DE CONSULTATION ÉTUDIANT')
     expect(wrapper.get('[role="dialog"]').text()).toContain('EC-BDD · Bases de données')
   })
+
+  it('sorts enrollments with aria-sort and exports filtered CSV with metadata', async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/scolarite/references')) return response(references)
+      if (url.endsWith('/scolarite/inscriptions')) return response(enrollmentsFixture)
+      return response({ message: 'Not found' }, 404)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    let capturedCsv = ''
+    const origBlob = globalThis.Blob
+    class MockBlob {
+      constructor(parts: BlobPart[], options?: BlobPropertyBag) {
+        capturedCsv = parts.map((p) => String(p)).join('')
+        return new origBlob(parts, options)
+      }
+    }
+    vi.stubGlobal('Blob', MockBlob as unknown as typeof Blob)
+    vi.stubGlobal('URL', {
+      createObjectURL: vi.fn<() => string>(() => 'blob:mock'),
+      revokeObjectURL: vi.fn<() => void>(),
+    })
+
+    const wrapper = mount(DepartmentEnrollmentHub, { props: { departmentId: 'dept-1' } })
+    await flushPromises()
+
+    const nomHeader = wrapper.findAll('th').find((th) => th.text().includes('Étudiant'))!
+    expect(nomHeader.attributes('aria-sort')).toBe('ascending')
+    await nomHeader.find('button').trigger('click')
+    expect(nomHeader.attributes('aria-sort')).toBe('descending')
+
+    await wrapper.get('#scolarite-status').setValue('VALIDEE')
+    await wrapper.findAll('button').find((b) => b.text().includes('Exporter CSV'))!.trigger('click')
+
+    expect(capturedCsv).toContain('# Export scolarité ENI-ABT')
+    expect(capturedCsv).toContain('# Filtres actifs";"statut=VALIDEE')
+    expect(capturedCsv).toContain('# Effectif exporté";"1')
+    expect(capturedCsv).toContain('ENI-2026-123456')
+    expect(capturedCsv).not.toContain('ENI-2026-654321')
+    expect(wrapper.text()).toContain('Export CSV généré (1 inscription(s)).')
+  })
 })

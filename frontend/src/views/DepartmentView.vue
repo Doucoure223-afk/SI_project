@@ -1,19 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import eniLogo from '../assets/eni-abt-logo.png'
-import courInterieure from '../assets/campus/cour-interieure-campus.jpg'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
+import StateNotice from '../components/ui/StateNotice.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
 import PortalMismatchBanner from '../components/ui/PortalMismatchBanner.vue'
 import DepartmentWorkflowHub from '../components/DepartmentWorkflowHub.vue'
 import DepartmentEnrollmentHub from '../components/DepartmentEnrollmentHub.vue'
-import { formatDateFr } from '../utils/formatters'
+import { formatDateFr, formatDutyLabel } from '../utils/formatters'
+import { watchFeedbackToast } from '../utils/feedback'
 import { resolvePortalMismatch, type PortalMismatchInfo } from '../utils/portalAuth'
 import {
   authApi,
   clearApiCredentials,
   departmentApi,
+  isServiceUnavailableError,
+  restorePortalCredentials,
   setPortalCredentials,
   type Department,
   type DepartmentOverview,
@@ -24,7 +28,37 @@ import {
   type AssignmentInput,
 } from '../services/api'
 
-type DepartmentWorkflowModule = 'campaigns' | 'validation' | 'deliberations' | 'planning' | 'announcements' | 'requests' | 'reports'
+type DepartmentWorkflowModule =
+  | 'campaigns'
+  | 'evaluations'
+  | 'grades'
+  | 'validation'
+  | 'deliberations'
+  | 'appeals'
+  | 'retakes'
+  | 'planning'
+  | 'announcements'
+  | 'requests'
+  | 'reports'
+
+const route = useRoute()
+const router = useRouter()
+const WORKFLOW_MODULES: readonly DepartmentWorkflowModule[] = [
+  'campaigns',
+  'evaluations',
+  'grades',
+  'validation',
+  'deliberations',
+  'appeals',
+  'retakes',
+  'planning',
+  'announcements',
+  'requests',
+  'reports',
+]
+type DepartmentSection = 'dashboard' | 'assignments' | 'enrollment' | DepartmentWorkflowModule
+const campaignsMenuOpen = ref(false)
+const deliberationsMenuOpen = ref(false)
 
 const departments = ref<Department[]>([])
 const selectedDepartment = ref('')
@@ -37,16 +71,27 @@ const password = ref('')
 const search = ref('')
 const loadingDepartments = ref(true)
 const loadingWorkspace = ref(false)
+const restoringSession = ref(false)
 const authenticated = ref(false)
 const activeWorkflowModule = ref<DepartmentWorkflowModule | null>(null)
-const activeSidebarItem = ref<'dashboard' | 'assignments' | 'enrollment' | DepartmentWorkflowModule>('dashboard')
+const activeSidebarItem = ref<DepartmentSection>('dashboard')
 watch([activeSidebarItem, activeWorkflowModule], () => {
   error.value = ''
   assignmentError.value = ''
+  if (authenticated.value) {
+    void syncRouteQuery()
+  }
+})
+watch(selectedDepartment, () => {
+  if (authenticated.value) {
+    void syncRouteQuery()
+  }
 })
 const error = ref('')
 const portalMismatch = ref<PortalMismatchInfo | null>(null)
 const assignmentError = ref('')
+watchFeedbackToast(error, 'error')
+watchFeedbackToast(assignmentError, 'error')
 const lastUpdated = ref<Date | null>(null)
 const pilotageHeadcounts = ref<Awaited<ReturnType<typeof departmentApi.pilotageHeadcounts>> | null>(null)
 const pilotageStudents = ref<Awaited<ReturnType<typeof departmentApi.pilotageStudents>> | null>(null)
@@ -85,12 +130,46 @@ const visibleProgrammes = computed(() => {
   )
 })
 
+function applySectionFromQuery(sectionParam: unknown) {
+  if (typeof sectionParam !== 'string') return
+  if (sectionParam === 'dashboard' || sectionParam === 'assignments' || sectionParam === 'enrollment') {
+    activeSidebarItem.value = sectionParam
+    activeWorkflowModule.value = null
+    return
+  }
+  if ((WORKFLOW_MODULES as readonly string[]).includes(sectionParam)) {
+    const mod = sectionParam as DepartmentWorkflowModule
+    selectWorkflowModule(mod)
+  }
+}
+
+function selectWorkflowModule(mod: DepartmentWorkflowModule) {
+  activeSidebarItem.value = mod
+  activeWorkflowModule.value = mod
+  if (mod === 'campaigns' || mod === 'evaluations' || mod === 'grades') {
+    campaignsMenuOpen.value = true
+  }
+  if (mod === 'deliberations' || mod === 'appeals' || mod === 'retakes') {
+    deliberationsMenuOpen.value = true
+  }
+}
+
+async function syncRouteQuery() {
+  const nextQuery: Record<string, string> = {}
+  if (selectedDepartment.value) nextQuery.dept = selectedDepartment.value
+  if (activeSidebarItem.value !== 'dashboard') nextQuery.section = activeSidebarItem.value
+  if (route.query.dept === nextQuery.dept && route.query.section === nextQuery.section) return
+  await router.replace({ query: nextQuery }).catch(() => {})
+}
+
 async function loadDepartments() {
   loadingDepartments.value = true
   error.value = ''
   try {
     departments.value = await departmentApi.list()
-    selectedDepartment.value = departments.value[0]?.id ?? ''
+    const queryDept = typeof route.query.dept === 'string' ? route.query.dept : ''
+    const matchedDept = departments.value.find((d) => d.id === queryDept || d.code === queryDept)
+    selectedDepartment.value = matchedDept?.id ?? departments.value[0]?.id ?? ''
     if (!departments.value.length) error.value = 'Aucun département actif n’est configuré.'
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : 'Chargement des départements impossible.'
@@ -122,6 +201,23 @@ async function loadPilotage() {
   pilotageProgression.value = gp
 }
 
+async function fetchWorkspaceData() {
+  const [nextOverview, nextProgrammes, nextReferences, nextAssignments] = await Promise.all([
+    departmentApi.overview(selectedDepartment.value),
+    departmentApi.programmes(selectedDepartment.value),
+    departmentApi.references(selectedDepartment.value),
+    departmentApi.assignments(selectedDepartment.value),
+  ])
+  overview.value = nextOverview
+  programmes.value = nextProgrammes
+  references.value = nextReferences
+  assignments.value = nextAssignments
+  await loadPilotage()
+  lastUpdated.value = new Date()
+  authenticated.value = true
+  await syncRouteQuery()
+}
+
 async function connect() {
   if (loadingWorkspace.value) return
   if (!selectedDepartment.value || !login.value.trim() || !password.value) {
@@ -133,19 +229,7 @@ async function connect() {
   error.value = ''
   portalMismatch.value = null
   try {
-    const [nextOverview, nextProgrammes, nextReferences, nextAssignments] = await Promise.all([
-      departmentApi.overview(selectedDepartment.value),
-      departmentApi.programmes(selectedDepartment.value),
-      departmentApi.references(selectedDepartment.value),
-      departmentApi.assignments(selectedDepartment.value),
-    ])
-    overview.value = nextOverview
-    programmes.value = nextProgrammes
-    references.value = nextReferences
-    assignments.value = nextAssignments
-    await loadPilotage()
-    lastUpdated.value = new Date()
-    authenticated.value = true
+    await fetchWorkspaceData()
   } catch (reason) {
     let message = reason instanceof Error ? reason.message : 'Accès refusé ou service indisponible.'
     const mismatch = await resolvePortalMismatch('department', message)
@@ -165,7 +249,7 @@ async function connect() {
         } else {
           clearApiCredentials()
         }
-      } else {
+      } else if (!isServiceUnavailableError(reason)) {
         clearApiCredentials()
       }
       error.value = message
@@ -174,6 +258,32 @@ async function connect() {
       authenticated.value = false
     }
   } finally {
+    loadingWorkspace.value = false
+  }
+}
+
+async function restoreSessionIfPresent() {
+  const restoredLogin = restorePortalCredentials()
+  if (!restoredLogin || !selectedDepartment.value) return
+  restoringSession.value = true
+  loadingWorkspace.value = true
+  login.value = restoredLogin
+  error.value = ''
+  portalMismatch.value = null
+  try {
+    await fetchWorkspaceData()
+  } catch (reason) {
+    if (isServiceUnavailableError(reason)) {
+      error.value = 'Service momentanément indisponible. Votre session locale est conservée ; réessayez lorsque le serveur est joignable.'
+    } else {
+      clearApiCredentials()
+      error.value = 'Votre session a expiré ou n’est plus valide. Veuillez vous reconnecter.'
+    }
+    overview.value = null
+    programmes.value = []
+    authenticated.value = false
+  } finally {
+    restoringSession.value = false
     loadingWorkspace.value = false
   }
 }
@@ -300,13 +410,17 @@ async function saveAssignment() {
   }
 }
 
-onMounted(loadDepartments)
+onMounted(async () => {
+  await loadDepartments()
+  applySectionFromQuery(route.query.section)
+  await restoreSessionIfPresent()
+})
 </script>
 
 <template>
   <SkyLearnLayout
     :show-navigation="authenticated"
-    :roles="['RESPONSABLE_DEPARTEMENT', 'ENSEIGNANT']"
+    :roles="['RESPONSABLE_DEPARTEMENT']"
     v-model:search-model="search"
     :role-label="authenticated ? overview?.roleLabel ?? 'Utilisateur autorisé' : 'Invité'"
     :user-label="authenticated ? login : 'EN'"
@@ -332,20 +446,70 @@ onMounted(loadDepartments)
           <i class="fas fa-user-graduate" />Scolarité
         </a>
       </li>
-      <li :class="{ active: activeSidebarItem === 'campaigns' }">
-        <a href="#department-workflow-panel" @click.prevent="activeSidebarItem = 'campaigns'; activeWorkflowModule = 'campaigns'; closeSidebar()">
-          <i class="fas fa-clipboard-list" />Campagnes de notes
-        </a>
+      <li>
+        <button
+          type="button"
+          class="sky-nav-group-toggle"
+          :class="{ 'is-active': activeSidebarItem === 'campaigns' || activeSidebarItem === 'evaluations' || activeSidebarItem === 'grades' }"
+          :aria-expanded="campaignsMenuOpen"
+          aria-controls="campaigns-submenu"
+          @click="campaignsMenuOpen = !campaignsMenuOpen"
+        >
+          <span><i class="fas fa-clipboard-list" aria-hidden="true" />Campagnes &amp; notes</span>
+          <i class="fas" :class="campaignsMenuOpen ? 'fa-chevron-up' : 'fa-chevron-down'" aria-hidden="true" />
+        </button>
+        <ul v-show="campaignsMenuOpen" id="campaigns-submenu" class="sky-nav-submenu">
+          <li :class="{ active: activeSidebarItem === 'campaigns' }">
+            <a href="#department-workflow-panel" @click.prevent="selectWorkflowModule('campaigns'); closeSidebar()">
+              <i class="fas fa-calendar-check" aria-hidden="true" />Campagnes de notes
+            </a>
+          </li>
+          <li :class="{ active: activeSidebarItem === 'evaluations' }">
+            <a href="#department-workflow-panel" @click.prevent="selectWorkflowModule('evaluations'); closeSidebar()">
+              <i class="fas fa-file-signature" aria-hidden="true" />Évaluations &amp; autorisations
+            </a>
+          </li>
+          <li :class="{ active: activeSidebarItem === 'grades' }">
+            <a href="#department-workflow-panel" @click.prevent="selectWorkflowModule('grades'); closeSidebar()">
+              <i class="fas fa-table" aria-hidden="true" />Consultation des notes
+            </a>
+          </li>
+        </ul>
       </li>
       <li :class="{ active: activeSidebarItem === 'validation' }">
-        <a href="#department-workflow-panel" @click.prevent="activeSidebarItem = 'validation'; activeWorkflowModule = 'validation'; closeSidebar()">
+        <a href="#department-workflow-panel" @click.prevent="selectWorkflowModule('validation'); closeSidebar()">
           <i class="fas fa-check-double" />Validation académique
         </a>
       </li>
-      <li :class="{ active: activeSidebarItem === 'deliberations' }">
-        <a href="#department-workflow-panel" @click.prevent="activeSidebarItem = 'deliberations'; activeWorkflowModule = 'deliberations'; closeSidebar()">
-          <i class="fas fa-graduation-cap" />Délibérations et réclamations
-        </a>
+      <li>
+        <button
+          type="button"
+          class="sky-nav-group-toggle"
+          :class="{ 'is-active': activeSidebarItem === 'deliberations' || activeSidebarItem === 'appeals' || activeSidebarItem === 'retakes' }"
+          :aria-expanded="deliberationsMenuOpen"
+          aria-controls="deliberations-submenu"
+          @click="deliberationsMenuOpen = !deliberationsMenuOpen"
+        >
+          <span><i class="fas fa-graduation-cap" aria-hidden="true" />Délibérations &amp; réclamations</span>
+          <i class="fas" :class="deliberationsMenuOpen ? 'fa-chevron-up' : 'fa-chevron-down'" aria-hidden="true" />
+        </button>
+        <ul v-show="deliberationsMenuOpen" id="deliberations-submenu" class="sky-nav-submenu">
+          <li :class="{ active: activeSidebarItem === 'deliberations' }">
+            <a href="#department-workflow-panel" @click.prevent="selectWorkflowModule('deliberations'); closeSidebar()">
+              <i class="fas fa-list-check" aria-hidden="true" />Délibérations
+            </a>
+          </li>
+          <li :class="{ active: activeSidebarItem === 'appeals' }">
+            <a href="#department-workflow-panel" @click.prevent="selectWorkflowModule('appeals'); closeSidebar()">
+              <i class="fas fa-exclamation-circle" aria-hidden="true" />Réclamations étudiantes
+            </a>
+          </li>
+          <li :class="{ active: activeSidebarItem === 'retakes' }">
+            <a href="#department-workflow-panel" @click.prevent="selectWorkflowModule('retakes'); closeSidebar()">
+              <i class="fas fa-calendar-plus" aria-hidden="true" />Programmation des rattrapages
+            </a>
+          </li>
+        </ul>
       </li>
       <li :class="{ active: activeSidebarItem === 'planning' }">
         <a href="#department-workflow-panel" @click.prevent="activeSidebarItem = 'planning'; activeWorkflowModule = 'planning'; closeSidebar()">
@@ -384,93 +548,87 @@ onMounted(loadDepartments)
       </ol>
     </nav>
 
+    <!-- Restauration de session (évite le flash de la page de connexion au F5) -->
+    <section v-if="!authenticated && restoringSession" class="sky-panel my-4 mx-auto" style="max-width: 560px">
+      <StateNotice
+        kind="loading"
+        title="Restauration de votre session…"
+        message="Vérification de vos droits d’accès et rechargement du département."
+      />
+    </section>
+
     <!-- Connexion -->
-    <section v-if="!authenticated" class="sky-login-page">
-      <div class="eni-auth-grid">
-        <aside class="eni-auth-showcase" aria-label="Présentation du portail ENI-ABT">
-          <img class="eni-campus-photo" :src="courInterieure" alt="Cour intérieure du campus de l’ENI-ABT" />
-          <div class="eni-auth-showcase-content">
-            <span class="eni-auth-kicker">ENI-ABT · Portail académique</span>
-            <h2>Système d’Information Institutionnel</h2>
-            <p class="mb-0">
-              Pilotage des maquettes pédagogiques, scolarité, campagnes de notes, délibérations,
-              emplois du temps et suivi des demandes dans le périmètre de votre département.
+    <section v-else-if="!authenticated" class="sky-login-page">
+      <div class="eni-auth-card-wrap">
+        <div class="login-brand">
+          <img class="login-logo" :src="eniLogo" alt="Logo officiel de l’ENI-ABT" />
+        </div>
+        <div class="card eni-auth-card">
+          <h1 class="form-title">
+            <span class="eni-auth-portal-badge">ENI-ABT · Espace départemental</span>
+            <span class="d-block"><i class="fas fa-lock me-2" aria-hidden="true" />Connexion</span>
+          </h1>
+          <div class="card-body">
+            <p class="text-muted small">Connectez-vous pour accéder à l’espace départemental.</p>
+            <PortalMismatchBanner v-if="portalMismatch" :mismatch="portalMismatch" @reset="disconnect" />
+            <p v-else-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
+            <p v-else-if="assignmentError" class="alert alert-danger py-2 small" role="alert">{{ assignmentError }}</p>
+            <p v-else-if="loadingDepartments" class="alert alert-light py-2 small" role="status">
+              Chargement des départements…
             </p>
-          </div>
-          <div class="eni-auth-showcase-content small">
-            Accès réservé aux comptes autorisés. Vos droits dépendent exclusivement de votre rôle et de votre mandat actif.
-          </div>
-        </aside>
-        <div class="eni-auth-form-pane">
-          <div class="login-brand">
-            <img class="login-logo" :src="eniLogo" alt="Logo officiel de l’ENI-ABT" />
-          </div>
-          <div class="card">
-            <h1 class="form-title">
-              <i class="fas fa-lock me-2" aria-hidden="true" />Connexion
-            </h1>
-            <div class="card-body">
-              <p class="text-muted small">Connectez-vous pour accéder à l’espace départemental.</p>
-              <PortalMismatchBanner v-if="portalMismatch" :mismatch="portalMismatch" @reset="disconnect" />
-              <p v-else-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
-              <p v-else-if="assignmentError" class="alert alert-danger py-2 small" role="alert">{{ assignmentError }}</p>
-              <p v-else-if="loadingDepartments" class="alert alert-light py-2 small" role="status">
-                Chargement des départements…
-              </p>
-              <form @submit.prevent="connect">
-                <div class="mb-3">
-                  <label class="form-label" for="department"><i class="fas fa-building me-2" aria-hidden="true" />Département</label>
-                  <select
-                    id="department"
-                    v-model="selectedDepartment"
-                    class="form-select"
-                    :disabled="loadingDepartments || !departments.length || loadingWorkspace"
-                    required
-                  >
-                    <option value="" disabled>Sélectionner un département</option>
-                    <option v-for="department in departments" :key="department.id" :value="department.id">
-                      {{ department.libelle }} · {{ department.code }}
-                    </option>
-                  </select>
-                </div>
-                <div class="mb-3">
-                  <label class="form-label" for="login"><i class="fas fa-address-card me-2" aria-hidden="true" />Identifiant</label>
-                  <input
-                    id="login"
-                    v-model="login"
-                    class="form-control"
-                    autocomplete="username"
-                    placeholder="Votre identifiant"
-                    required
-                  />
-                </div>
-                <div class="mb-3">
-                  <label class="form-label" for="password"><i class="fas fa-key me-2" aria-hidden="true" />Mot de passe</label>
-                  <input
-                    id="password"
-                    v-model="password"
-                    type="password"
-                    class="form-control"
-                    autocomplete="current-password"
-                    placeholder="Votre mot de passe"
-                    required
-                  />
-                </div>
-                <button
-                  class="btn btn-primary w-100"
-                  type="submit"
-                  :disabled="loadingWorkspace || loadingDepartments || !selectedDepartment"
+            <form @submit.prevent="connect">
+              <div class="mb-3">
+                <label class="form-label" for="department"><i class="fas fa-building me-2" aria-hidden="true" />Département</label>
+                <select
+                  id="department"
+                  v-model="selectedDepartment"
+                  class="form-select"
+                  :disabled="loadingDepartments || !departments.length || loadingWorkspace"
+                  required
                 >
-                  <i class="fas fa-sign-in-alt me-1" aria-hidden="true" />
-                  {{ loadingWorkspace ? 'Vérification…' : 'Accéder à mon espace' }}
-                </button>
-              </form>
-              <p class="small text-center mt-3 mb-0">
-                Vous êtes étudiant ?
-                <RouterLink to="/etudiant/demandes">Accéder à la connexion étudiant</RouterLink>
-              </p>
-              <PortalSwitcher />
-            </div>
+                  <option value="" disabled>Sélectionner un département</option>
+                  <option v-for="department in departments" :key="department.id" :value="department.id">
+                    {{ department.libelle }} · {{ department.code }}
+                  </option>
+                </select>
+              </div>
+              <div class="mb-3">
+                <label class="form-label" for="login"><i class="fas fa-address-card me-2" aria-hidden="true" />Identifiant</label>
+                <input
+                  id="login"
+                  v-model="login"
+                  class="form-control"
+                  autocomplete="username"
+                  placeholder="Votre identifiant"
+                  required
+                />
+              </div>
+              <div class="mb-3">
+                <label class="form-label" for="password"><i class="fas fa-key me-2" aria-hidden="true" />Mot de passe</label>
+                <input
+                  id="password"
+                  v-model="password"
+                  type="password"
+                  class="form-control"
+                  autocomplete="current-password"
+                  placeholder="Votre mot de passe"
+                  required
+                />
+              </div>
+              <button
+                class="btn btn-primary w-100"
+                type="submit"
+                :disabled="loadingWorkspace || loadingDepartments || !selectedDepartment"
+              >
+                <i class="fas fa-sign-in-alt me-1" aria-hidden="true" />
+                {{ loadingWorkspace ? 'Vérification…' : 'Accéder à mon espace' }}
+              </button>
+            </form>
+            <p class="small text-center mt-3 mb-0">
+              Vous êtes étudiant ?
+              <RouterLink to="/etudiant/demandes">Accéder à la connexion étudiant</RouterLink>
+            </p>
+            <PortalSwitcher />
           </div>
         </div>
       </div>
@@ -478,7 +636,7 @@ onMounted(loadDepartments)
 
     <!-- Tableau de bord -->
     <template v-else-if="overview">
-      <div id="department-dashboard" class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+      <div id="department-dashboard" class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 no-print">
         <h1 v-if="activeSidebarItem === 'dashboard'" class="title-1 mb-0">Tableau de bord</h1>
         <h1 v-else-if="activeSidebarItem === 'assignments'" class="title-1 mb-0">Affectations pédagogiques</h1>
         <h1 v-else-if="activeSidebarItem === 'enrollment'" class="title-1 mb-0">Scolarité</h1>
@@ -503,6 +661,7 @@ onMounted(loadDepartments)
       <DepartmentWorkflowHub
         v-model:active-module="activeWorkflowModule"
         :department-id="selectedDepartment"
+        @update:active-module="(mod) => { if (mod) selectWorkflowModule(mod) }"
         @close="activeSidebarItem = 'dashboard'"
       />
 
@@ -610,7 +769,7 @@ onMounted(loadDepartments)
                         :aria-label="`Modifier ${programme.code}`"
                         @click="openProgrammeForm(programme)"
                       >
-                        <i class="fas fa-pen" />
+                        <i class="fas fa-pen" aria-hidden="true" />
                       </button>
                       <span v-else class="small text-muted">Version protégée</span>
                     </td>
@@ -793,13 +952,11 @@ onMounted(loadDepartments)
                   <strong>{{ assignment.course_code }}</strong>
                   <div class="small text-muted">{{ assignment.course_label }}</div>
                 </td>
-                <td>{{ assignment.duty }}</td>
+                <td>{{ formatDutyLabel(assignment.duty) }}</td>
                 <td>{{ formatDateFr(assignment.valid_from) }}</td>
                 <td>{{ assignment.valid_until ? formatDateFr(assignment.valid_until) : 'Sans échéance' }}</td>
                 <td>
-                  <span class="status-badge" :class="{ 'status-active': assignment.status === 'ACTIVE' }">
-                    {{ assignment.status }}
-                  </span>
+                  <StatusBadge :status="assignment.status" />
                 </td>
               </tr>
               <tr v-if="!assignments.length">
@@ -826,7 +983,7 @@ onMounted(loadDepartments)
             </h2>
           </div>
           <button class="btn btn-sm btn-light" type="button" aria-label="Fermer" @click="programmeDialogOpen = false">
-            <i class="fas fa-times" />
+            <i class="fas fa-times" aria-hidden="true" />
           </button>
         </div>
         <p v-if="assignmentError" class="alert alert-danger py-2 small" role="alert">{{ assignmentError }}</p>
@@ -863,7 +1020,7 @@ onMounted(loadDepartments)
             <select v-model="programmeForm.status" class="form-select">
               <option value="BROUILLON">Brouillon</option>
               <option value="INACTIF">Inactif</option>
-              <option v-if="references?.canActivatePrograms" value="ACTIF">Actif · habilitation administrateur</option>
+              <option v-if="references?.canActivatePrograms" value="ACTIF">Actif (validation administrateur requise)</option>
             </select>
           </label>
           <p class="form-hint">Un programme actif est immuable ; toute évolution doit créer une nouvelle version.</p>
@@ -885,7 +1042,7 @@ onMounted(loadDepartments)
             <h2 id="assignment-dialog-title" class="h5 mb-0">Nouvelle affectation</h2>
           </div>
           <button class="btn btn-sm btn-light" type="button" aria-label="Fermer" @click="assignmentDialogOpen = false">
-            <i class="fas fa-times" />
+            <i class="fas fa-times" aria-hidden="true" />
           </button>
         </div>
         <p v-if="assignmentError" class="alert alert-danger py-2 small" role="alert">{{ assignmentError }}</p>

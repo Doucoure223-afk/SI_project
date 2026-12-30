@@ -37,6 +37,7 @@ public class AnnouncementController {
         select a.id, a.departement_id, d.libelle as departement, a.titre, a.contenu,
                a.statut, a.date_creation, a.date_publication, a.date_debut, a.date_fin
         from annonce a left join departement d on d.id = a.departement_id
+        where a.departement_id is null
         order by a.date_creation desc
         """);
   }

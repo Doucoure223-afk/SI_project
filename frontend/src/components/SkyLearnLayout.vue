@@ -7,16 +7,20 @@ import { initialsFromLabel } from '../utils/formatters'
 import eniLogo from '../assets/eni-abt-logo.png'
 import dottedJpg from '../assets/skylearn/dotted.jpg'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   roleLabel?: string
   roles?: readonly RoleCode[]
   userLabel?: string
   userSubtitle?: string
   searchPlaceholder?: string
   searchModel?: string
+  showSearch?: boolean
   showNavigation?: boolean
   logoutTo?: string
-}>()
+}>(), {
+  showSearch: true,
+  showNavigation: true,
+})
 
 const emit = defineEmits<{
   'update:searchModel': [value: string]
@@ -24,8 +28,13 @@ const emit = defineEmits<{
   logout: []
 }>()
 
+const SIDEBAR_STORAGE_KEY = 'eniabt.sidebar.collapsed'
 const route = useRoute()
-const sidebarOpen = ref(false)
+const sidebarOpen = ref(
+  typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
+    ? window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === 'true'
+    : false,
+)
 const profileOpen = ref(false)
 
 const roleNavItems = computed(() => navigationForRoles(props.roles ?? []))
@@ -39,10 +48,30 @@ function isActive(match: readonly string[]) {
 
 function toggleSidebar() {
   sidebarOpen.value = !sidebarOpen.value
+  if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+    window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(sidebarOpen.value))
+  }
 }
 
 function closeSidebar() {
-  sidebarOpen.value = false
+  if (typeof window !== 'undefined' && window.innerWidth <= 1150) {
+    sidebarOpen.value = false
+  }
+}
+
+function collapseSidebar() {
+  sidebarOpen.value = true
+  if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+    window.localStorage.setItem(SIDEBAR_STORAGE_KEY, 'true')
+  }
+}
+
+function handleSidebarCloseClick() {
+  if (typeof window !== 'undefined' && window.innerWidth <= 1150) {
+    closeSidebar()
+  } else {
+    collapseSidebar()
+  }
 }
 
 function logout() {
@@ -63,8 +92,21 @@ function onDocumentClick(event: MouseEvent) {
   if (!target.closest('.sky-profile-dropdown')) profileOpen.value = false
 }
 
-onMounted(() => document.addEventListener('click', onDocumentClick))
-onUnmounted(() => document.removeEventListener('click', onDocumentClick))
+function onDocumentKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    profileOpen.value = false
+    sidebarOpen.value = false
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('click', onDocumentClick)
+  document.addEventListener('keydown', onDocumentKeydown)
+})
+onUnmounted(() => {
+  document.removeEventListener('click', onDocumentClick)
+  document.removeEventListener('keydown', onDocumentKeydown)
+})
 </script>
 
 <template>
@@ -76,14 +118,15 @@ onUnmounted(() => document.removeEventListener('click', onDocumentClick))
           class="top-side text-center py-4"
           :style="{ backgroundImage: `url(${dottedJpg})` }"
         >
-          <div class="desktop-hide">
+          <div class="sidebar-collapse-wrap">
             <button
               type="button"
               class="toggle-btn btn btn-link p-1"
-              aria-label="Fermer le menu"
-              @click="closeSidebar"
+              aria-label="Replier le menu"
+              title="Replier le menu"
+              @click="handleSidebarCloseClick"
             >
-              <i class="fas fa-times" aria-hidden="true" />
+              <i class="fas fa-chevron-left" aria-hidden="true" />
             </button>
           </div>
           <RouterLink class="brand-link" to="/" @click="closeSidebar">
@@ -122,13 +165,16 @@ onUnmounted(() => document.removeEventListener('click', onDocumentClick))
             <button
               type="button"
               class="toggle-btn btn btn-link p-1"
-              aria-label="Ouvrir ou fermer le menu"
+              :aria-label="sidebarOpen ? 'Déplier le menu' : 'Replier le menu'"
+              :title="sidebarOpen ? 'Déplier le menu' : 'Replier le menu'"
+              aria-controls="side-nav"
+              :aria-expanded="!sidebarOpen"
               @click="toggleSidebar"
             >
               <i class="fas fa-bars" aria-hidden="true" />
             </button>
 
-            <form class="form-header" @submit="onSearchSubmit">
+            <form v-if="showSearch !== false" class="form-header" @submit="onSearchSubmit">
               <input
                 id="primary-search"
                 class="form-control rounded-end-0"

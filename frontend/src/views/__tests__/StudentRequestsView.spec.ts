@@ -193,7 +193,7 @@ describe('StudentRequestsView', () => {
 
     expect(wrapper.find('#student-sidebar').exists()).toBe(true)
     expect(wrapper.find('.student-portal-nav').exists()).toBe(false)
-    expect(wrapper.findAll('#student-sidebar li')).toHaveLength(5)
+    expect(wrapper.findAll('#student-sidebar .sky-nav-submenu li')).toHaveLength(5)
     expect(wrapper.find('#student-sidebar li.active').text()).toContain('Mes demandes')
 
     const announcementsLink = wrapper.findAll('#student-sidebar a').find((link) => link.text().includes('Annonces'))

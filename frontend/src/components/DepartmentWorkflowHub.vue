@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { askConfirmation } from '../utils/feedback'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { askConfirmation, askInput, watchFeedbackToast } from '../utils/feedback'
+import StatusBadge from './ui/StatusBadge.vue'
 import {
   departmentWorkflowApi,
   departmentAnnouncementApi,
   type AppealAssessment,
   type DepartmentEvaluation,
+  type DepartmentGradeEntry,
+  type DepartmentProclamation,
   type DepartmentReport,
   type DepartmentRequest,
   type DepartmentSemester,
@@ -26,7 +29,18 @@ import {
   type RequestStatusHistory,
 } from '../services/api'
 
-type ModuleKey = 'campaigns' | 'validation' | 'deliberations' | 'planning' | 'announcements' | 'requests' | 'reports'
+type ModuleKey =
+  | 'campaigns'
+  | 'evaluations'
+  | 'grades'
+  | 'validation'
+  | 'deliberations'
+  | 'appeals'
+  | 'retakes'
+  | 'planning'
+  | 'announcements'
+  | 'requests'
+  | 'reports'
 
 const props = defineProps<{ departmentId: string; activeModule: ModuleKey | null }>()
 const emit = defineEmits<{
@@ -36,8 +50,12 @@ const emit = defineEmits<{
 
 const modules: { key: ModuleKey; title: string }[] = [
   { key: 'campaigns', title: 'Campagnes de notes' },
+  { key: 'evaluations', title: 'Évaluations & autorisations' },
+  { key: 'grades', title: 'Consultation des notes' },
   { key: 'validation', title: 'Validation académique' },
-  { key: 'deliberations', title: 'Délibérations et réclamations' },
+  { key: 'deliberations', title: 'Délibérations' },
+  { key: 'appeals', title: 'Réclamations étudiantes' },
+  { key: 'retakes', title: 'Programmation des rattrapages' },
   { key: 'planning', title: 'Planification' },
   { key: 'announcements', title: 'Annonces départementales' },
   { key: 'requests', title: 'Demandes départementales' },
@@ -52,6 +70,125 @@ const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
 const notice = ref('')
+watchFeedbackToast(error, 'error')
+watchFeedbackToast(notice, 'success')
+const gradePolicyOpen = ref(false)
+const prepareDeliberationOpen = ref(false)
+const coefficientsOpen = ref(false)
+const selectedAppeal = ref<GradeAppeal | null>(null)
+const proclamation = ref<DepartmentProclamation | null>(null)
+const selectedProclamationStudent = ref<DepartmentProclamation['students'][number] | null>(null)
+const proclamationSearch = ref('')
+const loadingProclamation = ref(false)
+const filteredProclamationStudents = computed(() => {
+  if (!proclamation.value) return []
+  const needle = proclamationSearch.value.trim().toLocaleLowerCase('fr')
+  if (!needle) return proclamation.value.students
+  return proclamation.value.students.filter((s) =>
+    `${s.matricule} ${s.nom} ${s.prenoms}`.toLocaleLowerCase('fr').includes(needle),
+  )
+})
+function studentModuleResult(
+  student: DepartmentProclamation['students'][number],
+  ueElementId: string,
+) {
+  return student.results.find((r) => r.ue_element_id === ueElementId) ?? null
+}
+async function openProclamation(deliberation: GradeDeliberation) {
+  loadingProclamation.value = true
+  selectedProclamationStudent.value = null
+  prepareDeliberationOpen.value = false
+  coefficientsOpen.value = false
+  error.value = ''
+  try {
+    proclamation.value = await departmentWorkflowApi.proclamation(props.departmentId, deliberation.id)
+    proclamationSearch.value = ''
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Chargement de la proclamation impossible.'
+  } finally {
+    loadingProclamation.value = false
+  }
+}
+function printProclamation() {
+  if (typeof window !== 'undefined' && typeof window.print === 'function') {
+    window.print()
+  }
+}
+function exportProclamationCsv() {
+  if (!proclamation.value) return
+  const mods = proclamation.value.modules
+  const headers = [
+    'N°',
+    'Matricule',
+    'Nom',
+    'Prénoms',
+    ...mods.flatMap((m) => [`${m.code_ec} MCC`, `${m.code_ec} NEF`, `${m.code_ec} MOY`, `${m.code_ec} CRE`, `${m.code_ec} Obs`]),
+    'Total Crédits',
+    'Crédits obtenus',
+    'Reste à obtenir',
+    'Moyenne semestre',
+  ]
+  const rows = filteredProclamationStudents.value.map((st, idx) => [
+    String(idx + 1),
+    st.matricule,
+    st.nom,
+    st.prenoms,
+    ...mods.flatMap((m) => {
+      const r = studentModuleResult(st, m.ue_element_id)
+      return [
+        r?.mcc != null ? r.mcc.toFixed(2) : '',
+        r?.nef != null ? r.nef.toFixed(2) : '',
+        r?.moyenne != null ? r.moyenne.toFixed(2) : '',
+        r ? String(r.credits_obtenus) : '',
+        r?.statut_validation ?? '',
+      ]
+    }),
+    String(st.credits_prevus),
+    String(st.credits_obtenus),
+    String(st.reste_credits),
+    st.moyenne_semestre != null ? st.moyenne_semestre.toFixed(2) : '',
+  ])
+  const csv = [headers, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\n')
+  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `proclamation-${proclamation.value.deliberation.semestre}-${proclamation.value.deliberation.annee}.csv`
+  link.click()
+  URL.revokeObjectURL(url)
+}
+const gradeEntries = ref<DepartmentGradeEntry[]>([])
+const loadingGrades = ref(false)
+const gradeFilters = reactive({
+  classCode: '',
+  teacherId: '',
+  evaluationId: '',
+  status: '',
+  query: '',
+})
+const gradeClassOptions = computed(() =>
+  [...new Set(gradeEntries.value.map((g) => g.class_code))].sort(),
+)
+const gradeTeacherOptions = computed(() =>
+  [...new Map(gradeEntries.value.map((g) => [g.teacher_id, { id: g.teacher_id, label: g.teacher }])).values()],
+)
+const gradeEvaluationOptions = computed(() =>
+  [...new Map(gradeEntries.value.map((g) => [g.evaluation_id, { id: g.evaluation_id, label: `${g.course_code} · ${g.evaluation_label}` }])).values()],
+)
+const filteredGradeEntries = computed(() => {
+  const q = gradeFilters.query.trim().toLowerCase()
+  return gradeEntries.value.filter((entry) => {
+    if (gradeFilters.classCode && entry.class_code !== gradeFilters.classCode) return false
+    if (gradeFilters.teacherId && entry.teacher_id !== gradeFilters.teacherId) return false
+    if (gradeFilters.evaluationId && entry.evaluation_id !== gradeFilters.evaluationId) return false
+    if (gradeFilters.status && entry.statut_note !== gradeFilters.status) return false
+    if (q) {
+      const hay = `${entry.matricule} ${entry.nom} ${entry.prenoms} ${entry.course_code} ${entry.evaluation_label}`.toLowerCase()
+      if (!hay.includes(q)) return false
+    }
+    return true
+  })
+})
 const references = ref<WorkflowReferences | null>(null)
 const campaigns = ref<GradeCampaign[]>([])
 const evaluations = ref<DepartmentEvaluation[]>([])
@@ -90,8 +227,8 @@ const appealDeadline = ref(defaultLocalDateTime(10))
 const campaignForm = ref({
   label: '',
   academicYearId: '',
-  opensAt: defaultLocalDateTime(1),
-  closesAt: defaultLocalDateTime(31),
+  opensAt: defaultLocalDateTime(0),
+  closesAt: defaultLocalDateTime(30),
 })
 const evaluationForm = ref({
   assignmentId: '',
@@ -104,11 +241,31 @@ const evaluationForm = ref({
 const importForm = ref({ campaignId: '', evaluationId: '' })
 const correctionForm = ref({
   evaluationId: '',
-  startsAt: defaultLocalDateTime(1),
+  startsAt: defaultLocalDateTime(0),
   expiresAt: defaultLocalDateTime(2),
   reason: '',
 })
+function applyCampaignPreset(days: number) {
+  campaignForm.value.opensAt = defaultLocalDateTime(0)
+  campaignForm.value.closesAt = defaultLocalDateTime(days)
+}
+function applyCorrectionPreset(hours: number) {
+  const now = new Date()
+  const start = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
+  const end = new Date(now.getTime() + hours * 3600000 - now.getTimezoneOffset() * 60000)
+  correctionForm.value.startsAt = start.toISOString().slice(0, 16)
+  correctionForm.value.expiresAt = end.toISOString().slice(0, 16)
+}
+const pendingValidationCount = computed(() =>
+  teacherSubmissions.value.filter((s) => s.statut === 'SOUMISE').length
+  + submissions.value.filter((s) => ['SOUMISE', 'A_CORRIGER'].includes(s.statut)).length,
+)
+const openCampaignCount = computed(() =>
+  campaigns.value.filter((c) => c.statut === 'OUVERTE').length,
+)
 const importFile = ref<File | null>(null)
+const departmentImportPreview = ref<Awaited<ReturnType<typeof departmentWorkflowApi.previewImportGrades>> | null>(null)
+const previewingImport = ref(false)
 const planningForm = ref({
   academicYearId: '',
   promotionId: '',
@@ -451,8 +608,39 @@ function createEvaluation() {
   )
 }
 
-function setSelectedFile(event: Event) {
+function launchCourseEvaluationBundle() {
+  if (!evaluationForm.value.assignmentId) {
+    error.value = 'Choisissez d’abord un cours et un enseignant.'
+    return
+  }
+  void perform(
+    () =>
+      departmentWorkflowApi.createCourseEvaluationBundle(props.departmentId, {
+        assignmentId: evaluationForm.value.assignmentId,
+        date: toInstant(evaluationForm.value.date),
+        session: evaluationForm.value.session === 'EXCEPTIONNELLE' ? 'NORMALE' : evaluationForm.value.session,
+      }),
+    'Toutes les évaluations requises pour ce cours (Devoir, TP si prévu, Examen) ont été lancées.',
+  )
+}
+
+async function setSelectedFile(event: Event) {
   importFile.value = (event.target as HTMLInputElement).files?.[0] ?? null
+  departmentImportPreview.value = null
+  if (!importFile.value || !importForm.value.evaluationId) return
+  previewingImport.value = true
+  error.value = ''
+  try {
+    departmentImportPreview.value = await departmentWorkflowApi.previewImportGrades(
+      props.departmentId,
+      importForm.value.evaluationId,
+      importFile.value,
+    )
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Analyse du fichier impossible.'
+  } finally {
+    previewingImport.value = false
+  }
 }
 
 function uploadGrades() {
@@ -462,31 +650,57 @@ function uploadGrades() {
   }
   const selectedFile = importFile.value
   void perform(
-    () => departmentWorkflowApi.importGrades(
-      props.departmentId,
-      importForm.value.evaluationId,
-      importForm.value.campaignId,
-      selectedFile,
-    ),
+    async () => {
+      await departmentWorkflowApi.importGrades(
+        props.departmentId,
+        importForm.value.evaluationId,
+        importForm.value.campaignId,
+        selectedFile,
+      )
+      importFile.value = null
+      departmentImportPreview.value = null
+    },
     'Fichier traité. La soumission attend la validation académique.',
   )
 }
 
-function decideSubmission(submission: GradeSubmission, decision: 'VALIDER' | 'REJETER') {
-  const comment = decision === 'REJETER' ? window.prompt('Motif du rejet (obligatoire)') : ''
-  if (decision === 'REJETER' && !comment?.trim()) return
-  void perform(
-    () => departmentWorkflowApi.decideSubmission(props.departmentId, submission.id, decision, comment ?? ''),
+async function decideSubmission(submission: GradeSubmission, decision: 'VALIDER' | 'REJETER') {
+  let comment = ''
+  if (decision === 'REJETER') {
+    const prompted = await askInput({
+      title: 'Rejeter la soumission de notes',
+      message: 'Indiquez le motif du rejet afin d’orienter la correction du dépôt.',
+      label: 'Motif du rejet (obligatoire)',
+      placeholder: 'Ex. Colonnes incomplètes ou notes hors barème',
+      confirmLabel: 'Confirmer le rejet',
+      tone: 'danger',
+      required: true,
+    })
+    if (!prompted?.trim()) return
+    comment = prompted.trim()
+  }
+  await perform(
+    () => departmentWorkflowApi.decideSubmission(props.departmentId, submission.id, decision, comment),
     decision === 'VALIDER' ? 'Soumission validée et historisée.' : 'Soumission rejetée et historisée.',
   )
 }
 
-function decideTeacherGradeSubmission(submission: TeacherGradeSubmission, decision: 'VALIDER' | 'RETOURNER') {
-  const comment = decision === 'RETOURNER'
-    ? window.prompt('Motif du retour (obligatoire)')?.trim() ?? ''
-    : ''
-  if (decision === 'RETOURNER' && !comment) return
-  void perform(
+async function decideTeacherGradeSubmission(submission: TeacherGradeSubmission, decision: 'VALIDER' | 'RETOURNER') {
+  let comment = ''
+  if (decision === 'RETOURNER') {
+    const prompted = await askInput({
+      title: 'Retourner la soumission à l’enseignant',
+      message: 'Précisez les corrections attendues avant une nouvelle soumission.',
+      label: 'Motif du retour (obligatoire)',
+      placeholder: 'Ex. Vérifier les absences justifiées sur le groupe 1',
+      confirmLabel: 'Retourner les notes',
+      tone: 'warning',
+      required: true,
+    })
+    if (!prompted?.trim()) return
+    comment = prompted.trim()
+  }
+  await perform(
     () => departmentWorkflowApi.decideTeacherSubmission(props.departmentId, submission.id, decision, comment),
     decision === 'VALIDER' ? 'Notes enseignant validées.' : 'Notes retournées à l’enseignant.',
   )
@@ -592,16 +806,23 @@ function publishSession(session: PlannedSession, status: 'CONFIRMEE' | 'PUBLIEE'
   )
 }
 
-function updateRequest(request: DepartmentRequest) {
+async function updateRequest(request: DepartmentRequest) {
   const nextStatus = requestStatuses[request.id]
   if (!nextStatus || nextStatus === request.statut_courant) return
-  const reason = window.prompt('Motif du changement de statut')
+  const reason = await askInput({
+    title: 'Changer le statut de la demande',
+    message: `Demande ${request.reference_unique} (« ${request.objet} ») → ${nextStatus}.`,
+    label: 'Motif du changement de statut (obligatoire)',
+    placeholder: 'Ex. Pièce justificative vérifiée',
+    confirmLabel: 'Appliquer le statut',
+    required: true,
+  })
   if (!reason?.trim()) {
     requestStatuses[request.id] = request.statut_courant
     return
   }
-  void perform(
-    () => departmentWorkflowApi.changeRequestStatus(props.departmentId, request.id, nextStatus, reason),
+  await perform(
+    () => departmentWorkflowApi.changeRequestStatus(props.departmentId, request.id, nextStatus, reason.trim()),
     `Demande ${request.reference_unique} (« ${request.objet} ») passée à ${nextStatus}. Notification envoyée à l’étudiant.`,
   )
 }
@@ -684,11 +905,44 @@ function isCampaignInWindow(campaign: GradeCampaign) {
   return now >= new Date(campaign.date_ouverture).getTime() && now <= new Date(campaign.date_fermeture).getTime()
 }
 
-onMounted(loadWorkflows)
+function onKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return
+  if (gradePolicyOpen.value) {
+    gradePolicyOpen.value = false
+    return
+  }
+  if (selectedAppeal.value) {
+    selectedAppeal.value = null
+  }
+}
+
+onMounted(() => {
+  void loadWorkflows()
+  document.addEventListener('keydown', onKeydown)
+})
+onUnmounted(() => {
+  document.removeEventListener('keydown', onKeydown)
+})
+async function loadDepartmentGrades() {
+  if (!props.departmentId || typeof departmentWorkflowApi.grades !== 'function') return
+  loadingGrades.value = true
+  try {
+    gradeEntries.value = await departmentWorkflowApi.grades(props.departmentId)
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Chargement des notes impossible.'
+  } finally {
+    loadingGrades.value = false
+  }
+}
+
 watch(() => props.departmentId, loadWorkflows)
-watch(() => props.activeModule, () => {
+watch(() => props.activeModule, (nextModule) => {
   error.value = ''
   notice.value = ''
+  selectedAppeal.value = null
+  if (nextModule === 'grades') {
+    void loadDepartmentGrades()
+  }
 })
 watch(selectedSemesterId, loadCurriculum)
 </script>
@@ -696,21 +950,69 @@ watch(selectedSemesterId, loadCurriculum)
 <template>
   <section id="department-workflow-panel" class="department-workflows">
     <section v-if="activeModule" class="sky-panel workflow-content mt-3" aria-live="polite">
-      <div class="d-flex justify-content-between align-items-start gap-2 mb-3">
+      <div class="d-flex justify-content-between align-items-start gap-2 mb-3 no-print">
         <div>
           <div class="table-title mb-1">{{ modules.find((item) => item.key === activeModule)?.title }}</div>
-          <p class="small text-muted mb-0">{{ report?.department.label ?? 'Département' }} · Données synchronisées avec l’API</p>
+          <p class="small text-muted mb-0">{{ report?.department.label ?? 'Département' }} · Données synchronisées en temps réel</p>
         </div>
-        <div class="d-flex gap-2">
+        <div class="d-flex flex-wrap gap-2">
+          <button
+            v-if="activeModule === 'campaigns'"
+            class="btn btn-outline-primary btn-sm"
+            type="button"
+            @click="activeModule = 'evaluations'"
+          >
+            <i class="fas fa-file-signature me-1" aria-hidden="true" />Préparer les évaluations
+          </button>
+          <button
+            v-if="activeModule === 'campaigns' || activeModule === 'evaluations'"
+            class="btn btn-outline-secondary btn-sm"
+            type="button"
+            @click="activeModule = 'grades'"
+          >
+            <i class="fas fa-table me-1" aria-hidden="true" />Consulter les notes
+          </button>
+          <button
+            v-if="activeModule === 'deliberations' || activeModule === 'appeals'"
+            class="btn btn-outline-primary btn-sm"
+            type="button"
+            @click="activeModule = 'retakes'"
+          >
+            <i class="fas fa-calendar-plus me-1" aria-hidden="true" />Programmer les rattrapages
+          </button>
+          <button
+            v-if="activeModule === 'deliberations' || activeModule === 'appeals' || activeModule === 'retakes'"
+            class="btn btn-outline-secondary btn-sm"
+            type="button"
+            @click="gradePolicyOpen = true"
+          >
+            <i class="fas fa-info-circle me-1" aria-hidden="true" />Politique des notes
+          </button>
           <button class="btn btn-light btn-sm" type="button" :disabled="loading || saving" @click="loadWorkflows">Actualiser</button>
           <button class="btn btn-outline-secondary btn-sm" type="button" @click="activeModule = null; emit('close')">Retour au tableau de bord</button>
         </div>
       </div>
-      <p v-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
-      <p v-if="notice" class="alert alert-success py-2 small" role="status">{{ notice }}</p>
-      <p v-if="loading" class="text-muted small" role="status">Chargement des données…</p>
+      <p v-if="error" class="alert alert-danger py-2 small no-print" role="alert">{{ error }}</p>
+      <p v-if="notice" class="alert alert-success py-2 small no-print" role="status">{{ notice }}</p>
+      <p v-if="loading" class="text-muted small no-print" role="status">Chargement des données…</p>
 
       <template v-if="activeModule === 'campaigns'">
+        <div class="eni-step-strip mb-3" aria-label="État du circuit des notes">
+          <span class="eni-step-pill" :class="openCampaignCount ? 'is-done' : 'is-current'">
+            1. Campagne(s) ouverte(s) : {{ openCampaignCount }}
+          </span>
+          <span class="eni-step-pill" :class="evaluations.length ? 'is-done' : ''">
+            2. Évaluations : {{ evaluations.length }}
+          </span>
+          <button
+            type="button"
+            class="eni-step-pill border-0"
+            :class="pendingValidationCount ? 'is-current' : 'is-done'"
+            @click="activeModule = 'validation'"
+          >
+            3. À valider : {{ pendingValidationCount }} →
+          </button>
+        </div>
         <div class="row g-3">
           <div class="col-lg-5">
             <form class="workflow-form" @submit.prevent="createCampaign">
@@ -724,11 +1026,19 @@ watch(selectedSemesterId, loadCurriculum)
                   <option v-for="year in references?.academicYears ?? []" :key="year.id" :value="year.id">{{ year.label }}</option>
                 </select>
               </label>
+              <div class="d-flex flex-wrap gap-1 mb-1">
+                <button type="button" class="btn btn-outline-secondary btn-sm" @click="applyCampaignPreset(14)">
+                  Ouvrir maintenant (14 j)
+                </button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" @click="applyCampaignPreset(30)">
+                  Ouvrir maintenant (30 j)
+                </button>
+              </div>
               <div class="row g-2">
-                <label class="col-sm-6">Ouverture
+                <label class="col-12">Ouverture
                   <input v-model="campaignForm.opensAt" class="form-control form-control-sm" type="datetime-local" required />
                 </label>
-                <label class="col-sm-6">Clôture
+                <label class="col-12">Clôture
                   <input v-model="campaignForm.closesAt" class="form-control form-control-sm" type="datetime-local" required />
                 </label>
               </div>
@@ -737,44 +1047,65 @@ watch(selectedSemesterId, loadCurriculum)
               </button>
             </form>
 
-            <form class="workflow-form mt-3" @submit.prevent="createEvaluation">
-              <h3 class="h6">Préparer une évaluation</h3>
-              <label>Affectation pédagogique
-                <select v-model="evaluationForm.assignmentId" class="form-select form-select-sm" required>
-                  <option value="" disabled>Choisir un cours et son enseignant</option>
-                  <option v-for="assignment in references?.teachingAssignments ?? []" :key="assignment.id" :value="assignment.id">
-                    {{ assignment.course_code }} · {{ assignment.teacher }}
-                  </option>
-                </select>
-              </label>
-              <label>Type d’évaluation
-                <select v-model="evaluationForm.typeId" class="form-select form-select-sm" required>
-                  <option value="" disabled>Choisir un type</option>
-                  <option v-for="type in references?.evaluationTypes ?? []" :key="type.id" :value="type.id">{{ type.label }}</option>
-                </select>
-              </label>
-              <label>Intitulé
-                <input v-model="evaluationForm.title" class="form-control form-control-sm" maxlength="180" required />
-              </label>
+            <h3 class="h6 mt-3">Importer une feuille de notes (tableur)</h3>
+            <form class="workflow-form" @submit.prevent="uploadGrades">
               <div class="row g-2">
-                <label class="col-sm-7">Date
-                  <input v-model="evaluationForm.date" class="form-control form-control-sm" type="datetime-local" required />
+                <label class="col-md-6">Campagne ouverte
+                  <select v-model="importForm.campaignId" class="form-select form-select-sm" required>
+                    <option value="" disabled>Choisir une campagne</option>
+                    <option v-for="campaign in campaigns.filter((item) => item.statut === 'OUVERTE')" :key="campaign.id" :value="campaign.id">{{ campaign.libelle }}</option>
+                  </select>
                 </label>
-                <label class="col-sm-5">Barème
-                  <input class="form-control form-control-sm" type="number" value="20" readonly />
+                <label class="col-md-6">Évaluation
+                  <select v-model="importForm.evaluationId" class="form-select form-select-sm" required @change="departmentImportPreview = null">
+                    <option value="" disabled>Choisir une évaluation</option>
+                    <option v-for="evaluation in evaluations" :key="evaluation.id" :value="evaluation.id">{{ evaluation.course_code }} · {{ evaluation.libelle }}</option>
+                  </select>
                 </label>
               </div>
-              <label>Session
-                <select v-model="evaluationForm.session" class="form-select form-select-sm">
-                  <option value="NORMALE">Normale</option>
-                  <option value="RATTRAPAGE">Rattrapage</option>
-                  <option value="EXCEPTIONNELLE">Exceptionnelle (absence justifiée)</option>
-                </select>
+              <div class="d-flex flex-wrap gap-2">
+                <button
+                  class="btn btn-outline-secondary btn-sm"
+                  type="button"
+                  :disabled="!importForm.evaluationId"
+                  @click="departmentWorkflowApi.downloadEvaluationTemplate(departmentId, importForm.evaluationId)"
+                >
+                  <i class="fas fa-download me-1" aria-hidden="true" />Télécharger le modèle CSV
+                </button>
+              </div>
+              <label>Feuille de notes CSV (matricule ; note)
+                <input class="form-control form-control-sm" type="file" accept=".csv,text/csv" required @change="setSelectedFile" />
               </label>
-              <button class="btn btn-primary btn-sm" type="submit" :disabled="saving || !references?.teachingAssignments.length || !references?.evaluationTypes.length">
-                Créer en brouillon
-              </button>
-              <p v-if="!references?.evaluationTypes.length" class="form-hint mb-0">Ajoutez les types d’évaluation au référentiel avant de poursuivre.</p>
+              <p v-if="previewingImport" class="small text-muted mb-0">Analyse du fichier en cours…</p>
+              <div v-if="departmentImportPreview" class="p-2 border rounded bg-light small">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                  <strong>Aperçu : {{ departmentImportPreview.validCount }} note(s) valide(s)</strong>
+                  <button type="button" class="btn btn-sm btn-link p-0" @click="departmentImportPreview = null">Fermer</button>
+                </div>
+                <ul v-if="departmentImportPreview.blockingErrors.length" class="text-danger mb-1">
+                  <li v-for="(err, idx) in departmentImportPreview.blockingErrors" :key="idx">Ligne {{ err.line }} : {{ err.message }}</li>
+                </ul>
+                <ul v-if="departmentImportPreview.warnings.length" class="text-warning mb-1">
+                  <li v-for="(w, idx) in departmentImportPreview.warnings" :key="idx">Ligne {{ w.line }} : {{ w.message }}</li>
+                </ul>
+                <div v-if="departmentImportPreview.previewRows.length" class="table-responsive" style="max-height: 160px">
+                  <table class="table table-sm mb-0">
+                    <thead><tr><th>Matricule</th><th>Étudiant</th><th>Note</th></tr></thead>
+                    <tbody>
+                      <tr v-for="r in departmentImportPreview.previewRows" :key="r.matricule">
+                        <td>{{ r.matricule }}</td>
+                        <td>{{ r.nom }} {{ r.prenoms }}</td>
+                        <td><strong>{{ r.score }}</strong></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <button
+                class="btn btn-primary btn-sm"
+                type="submit"
+                :disabled="saving || !importFile || (departmentImportPreview != null && (departmentImportPreview.blockingErrors.length > 0 || departmentImportPreview.validCount === 0))"
+              >Importer et soumettre</button>
             </form>
           </div>
           <div class="col-lg-7">
@@ -786,7 +1117,7 @@ watch(selectedSemesterId, loadCurriculum)
                   <tr v-for="campaign in campaigns" :key="campaign.id">
                     <td>{{ campaign.libelle }}</td><td>{{ campaign.annee }}</td>
                     <td>{{ formatDateTime(campaign.date_ouverture) }} – {{ formatDateTime(campaign.date_fermeture) }}</td>
-                    <td>{{ campaign.statut }}</td>
+                    <td><StatusBadge :status="campaign.statut" /></td>
                     <td class="text-nowrap">
                       <div class="d-flex flex-wrap gap-1">
                         <button
@@ -822,40 +1153,63 @@ watch(selectedSemesterId, loadCurriculum)
                 </tbody>
               </table>
             </div>
-            <h3 class="h6 mt-3">Importer une feuille CSV</h3>
-            <form class="workflow-form" @submit.prevent="uploadGrades">
+          </div>
+        </div>
+      </template>
+
+      <template v-else-if="activeModule === 'evaluations'">
+        <div class="row g-3">
+          <div class="col-lg-5">
+            <form class="workflow-form" @submit.prevent="createEvaluation">
+              <h3 class="h6">Préparer une évaluation</h3>
+              <label>Affectation pédagogique
+                <select v-model="evaluationForm.assignmentId" class="form-select form-select-sm" required>
+                  <option value="" disabled>Choisir un cours et son enseignant</option>
+                  <option v-for="assignment in references?.teachingAssignments ?? []" :key="assignment.id" :value="assignment.id">
+                    {{ assignment.course_code }} · {{ assignment.teacher }}
+                  </option>
+                </select>
+              </label>
+              <label>Type d’évaluation
+                <select v-model="evaluationForm.typeId" class="form-select form-select-sm" required>
+                  <option value="" disabled>Choisir un type</option>
+                  <option v-for="type in references?.evaluationTypes ?? []" :key="type.id" :value="type.id">{{ type.label }}</option>
+                </select>
+              </label>
+              <label>Intitulé
+                <input v-model="evaluationForm.title" class="form-control form-control-sm" maxlength="180" required />
+              </label>
               <div class="row g-2">
-                <label class="col-md-6">Campagne ouverte
-                  <select v-model="importForm.campaignId" class="form-select form-select-sm" required>
-                    <option value="" disabled>Choisir une campagne</option>
-                    <option v-for="campaign in campaigns.filter((item) => item.statut === 'OUVERTE')" :key="campaign.id" :value="campaign.id">{{ campaign.libelle }}</option>
-                  </select>
+                <label class="col-12 col-xxl-7">Date
+                  <input v-model="evaluationForm.date" class="form-control form-control-sm" type="datetime-local" required />
                 </label>
-                <label class="col-md-6">Évaluation
-                  <select v-model="importForm.evaluationId" class="form-select form-select-sm" required>
-                    <option value="" disabled>Choisir une évaluation</option>
-                    <option v-for="evaluation in evaluations" :key="evaluation.id" :value="evaluation.id">{{ evaluation.course_code }} · {{ evaluation.libelle }}</option>
-                  </select>
+                <label class="col-12 col-xxl-5">Barème
+                  <input class="form-control form-control-sm" type="number" value="20" readonly />
                 </label>
               </div>
-              <label>Fichier CSV (matricule, note)
-                <input class="form-control form-control-sm" type="file" accept=".csv,text/csv" required @change="setSelectedFile" />
+              <label>Session
+                <select v-model="evaluationForm.session" class="form-select form-select-sm">
+                  <option value="NORMALE">Normale</option>
+                  <option value="RATTRAPAGE">Rattrapage</option>
+                  <option value="EXCEPTIONNELLE">Exceptionnelle (absence justifiée)</option>
+                </select>
               </label>
-              <button class="btn btn-primary btn-sm" type="submit" :disabled="saving || !importFile">Importer et soumettre</button>
+              <div class="d-flex flex-wrap gap-2">
+                <button
+                  class="btn btn-primary btn-sm"
+                  type="button"
+                  :disabled="saving || !evaluationForm.assignmentId || !references?.teachingAssignments.length"
+                  @click="launchCourseEvaluationBundle"
+                >
+                  Lancer tout le cours (Devoir + TP si prévu + Examen)
+                </button>
+                <button class="btn btn-outline-secondary btn-sm" type="submit" :disabled="saving || !references?.teachingAssignments.length || !references?.evaluationTypes.length">
+                  Créer une seule évaluation
+                </button>
+              </div>
+              <p v-if="!references?.evaluationTypes.length" class="form-hint mb-0">Ajoutez les types d’évaluation au référentiel avant de poursuivre.</p>
             </form>
-            <h3 class="h6 mt-3">Évaluations</h3>
-            <div class="table-responsive">
-              <table class="sky-table table table-sm">
-                <thead><tr><th>Cours / évaluation</th><th>Type</th><th>Enseignant</th><th>Barème</th><th>État</th></tr></thead>
-                <tbody>
-                  <tr v-for="evaluation in evaluations" :key="evaluation.id">
-                    <td>{{ evaluation.course_code }} · {{ evaluation.libelle }}</td><td>{{ evaluation.type_evaluation }}</td>
-                    <td>{{ evaluation.teacher }}</td><td>{{ evaluation.bareme }}</td><td>{{ evaluation.statut }}</td>
-                  </tr>
-                  <tr v-if="!evaluations.length"><td colspan="5" class="text-center text-muted">Aucune évaluation.</td></tr>
-                </tbody>
-              </table>
-            </div>
+
             <section class="workflow-form mt-3">
               <h3 class="h6">Autoriser une correction temporaire</h3>
               <p class="form-hint">L’accès est limité à une évaluation et se ferme à l’expiration ou dès la fermeture manuelle.</p>
@@ -868,11 +1222,22 @@ watch(selectedSemesterId, loadCurriculum)
                     </option>
                   </select>
                 </label>
+                <div class="d-flex flex-wrap gap-1 mb-1">
+                  <button type="button" class="btn btn-outline-secondary btn-sm" @click="applyCorrectionPreset(24)">
+                    Maintenant · 24h
+                  </button>
+                  <button type="button" class="btn btn-outline-secondary btn-sm" @click="applyCorrectionPreset(48)">
+                    Maintenant · 48h
+                  </button>
+                  <button type="button" class="btn btn-outline-secondary btn-sm" @click="applyCorrectionPreset(168)">
+                    Maintenant · 7 jours
+                  </button>
+                </div>
                 <div class="row g-2">
-                  <label class="col-sm-6">Début de l’accès
+                  <label class="col-12">Début de l’accès
                     <input v-model="correctionForm.startsAt" class="form-control form-control-sm" type="datetime-local" required />
                   </label>
-                  <label class="col-sm-6">Expiration
+                  <label class="col-12">Expiration
                     <input v-model="correctionForm.expiresAt" class="form-control form-control-sm" type="datetime-local" required />
                   </label>
                 </div>
@@ -883,39 +1248,169 @@ watch(selectedSemesterId, loadCurriculum)
                   Accorder l’accès
                 </button>
               </form>
-              <div class="table-responsive mt-3">
-                <table class="sky-table table table-sm">
-                  <thead><tr><th>Évaluation / enseignant</th><th>Motif</th><th>Période</th><th>État</th><th>Action</th></tr></thead>
-                  <tbody>
-                    <tr v-for="access in correctionAuthorizations" :key="access.id">
-                      <td>
-                        {{ access.course_code }} · {{ access.evaluation }}
-                        <br /><small>{{ access.teacher_first_names }} {{ access.teacher_last_name }} ({{ access.teacher_code }})</small>
-                      </td>
-                      <td>
-                        <small>{{ access.motif }}</small>
-                        <small v-if="access.author_login" class="d-block text-muted">Par : {{ access.author_login }}</small>
-                      </td>
-                      <td>{{ formatDateTime(access.date_debut) }} – {{ formatDateTime(access.date_expiration) }}</td>
-                      <td>{{ access.status }}</td>
-                      <td>
-                        <button v-if="access.status === 'ACTIVE' || access.status === 'PLANIFIEE'" class="btn btn-sm btn-outline-danger" type="button" :disabled="saving" @click="closeCorrection(access)">
-                          Fermer maintenant
-                        </button>
-                        <span v-else>—</span>
-                      </td>
-                    </tr>
-                    <tr v-if="!correctionAuthorizations.length"><td colspan="5" class="text-center text-muted">Aucune autorisation temporaire.</td></tr>
-                  </tbody>
-                </table>
-              </div>
             </section>
+          </div>
+          <div class="col-lg-7">
+            <h3 class="h6">Évaluations du département</h3>
+            <div class="table-responsive">
+              <table class="sky-table table table-sm">
+                <thead><tr><th>Cours / évaluation</th><th>Type</th><th>Enseignant</th><th>Barème</th><th>État</th></tr></thead>
+                <tbody>
+                  <tr v-for="evaluation in evaluations" :key="evaluation.id">
+                    <td>{{ evaluation.course_code }} · {{ evaluation.libelle }}</td><td>{{ evaluation.type_evaluation }}</td>
+                    <td>{{ evaluation.teacher }}</td><td>{{ evaluation.bareme }}</td><td><StatusBadge :status="evaluation.statut" /></td>
+                  </tr>
+                  <tr v-if="!evaluations.length"><td colspan="5" class="text-center text-muted">Aucune évaluation.</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3 class="h6 mt-3">Autorisations temporaires de correction</h3>
+            <div class="table-responsive">
+              <table class="sky-table table table-sm">
+                <thead><tr><th>Évaluation / enseignant</th><th>Motif</th><th>Période</th><th>État</th><th>Action</th></tr></thead>
+                <tbody>
+                  <tr v-for="access in correctionAuthorizations" :key="access.id">
+                    <td>
+                      {{ access.course_code }} · {{ access.evaluation }}
+                      <br /><small>{{ access.teacher_first_names }} {{ access.teacher_last_name }} ({{ access.teacher_code }})</small>
+                    </td>
+                    <td>
+                      <small>{{ access.motif }}</small>
+                      <small v-if="access.author_login" class="d-block text-muted">Par : {{ access.author_login }}</small>
+                    </td>
+                    <td>{{ formatDateTime(access.date_debut) }} – {{ formatDateTime(access.date_expiration) }}</td>
+                    <td><StatusBadge :status="access.status" /></td>
+                    <td>
+                      <button v-if="access.status === 'ACTIVE' || access.status === 'PLANIFIEE'" class="btn btn-sm btn-outline-danger" type="button" :disabled="saving" @click="closeCorrection(access)">
+                        Fermer maintenant
+                      </button>
+                      <span v-else>—</span>
+                    </td>
+                  </tr>
+                  <tr v-if="!correctionAuthorizations.length"><td colspan="5" class="text-center text-muted">Aucune autorisation temporaire.</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </template>
 
+      <template v-else-if="activeModule === 'grades'">
+        <div class="workflow-form mb-3">
+          <div class="row g-2 align-items-end">
+            <div class="col-md-3">
+              <label>Recherche étudiant / cours
+                <input v-model="gradeFilters.query" class="form-control form-control-sm" type="search" placeholder="Matricule, nom, EC…" />
+              </label>
+            </div>
+            <div class="col-md-2">
+              <label>Classe
+                <select v-model="gradeFilters.classCode" class="form-select form-select-sm">
+                  <option value="">Toutes</option>
+                  <option v-for="c in gradeClassOptions" :key="c" :value="c">{{ c }}</option>
+                </select>
+              </label>
+            </div>
+            <div class="col-md-3">
+              <label>Enseignant
+                <select v-model="gradeFilters.teacherId" class="form-select form-select-sm">
+                  <option value="">Tous</option>
+                  <option v-for="t in gradeTeacherOptions" :key="t.id" :value="t.id">{{ t.label }}</option>
+                </select>
+              </label>
+            </div>
+            <div class="col-md-2">
+              <label>Évaluation / devoir
+                <select v-model="gradeFilters.evaluationId" class="form-select form-select-sm">
+                  <option value="">Toutes</option>
+                  <option v-for="ev in gradeEvaluationOptions" :key="ev.id" :value="ev.id">{{ ev.label }}</option>
+                </select>
+              </label>
+            </div>
+            <div class="col-md-2">
+              <label>Statut
+                <select v-model="gradeFilters.status" class="form-select form-select-sm">
+                  <option value="">Tous</option>
+                  <option value="BROUILLON">Brouillon</option>
+                  <option value="SOUMISE">Soumise</option>
+                  <option value="VALIDEE">Validée</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div class="d-flex justify-content-between align-items-center small text-muted mt-1">
+            <span>{{ filteredGradeEntries.length }} note(s) affichée(s) sur {{ gradeEntries.length }}</span>
+            <button
+              v-if="gradeFilters.classCode || gradeFilters.teacherId || gradeFilters.evaluationId || gradeFilters.status || gradeFilters.query"
+              type="button"
+              class="btn btn-link btn-sm p-0"
+              @click="gradeFilters.classCode = ''; gradeFilters.teacherId = ''; gradeFilters.evaluationId = ''; gradeFilters.status = ''; gradeFilters.query = ''"
+            >
+              Réinitialiser les filtres
+            </button>
+          </div>
+        </div>
+        <p v-if="loadingGrades" class="small text-muted" role="status">Chargement des notes…</p>
+        <div class="table-responsive">
+          <table class="sky-table table table-sm align-middle">
+            <thead>
+              <tr>
+                <th>Étudiant</th>
+                <th>Classe</th>
+                <th>Évaluation / devoir</th>
+                <th>Enseignant</th>
+                <th>Note</th>
+                <th>Statut</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="entry in filteredGradeEntries" :key="entry.id">
+                <td>
+                  <strong>{{ entry.nom }} {{ entry.prenoms }}</strong>
+                  <div class="small text-muted">{{ entry.matricule }}</div>
+                </td>
+                <td>{{ entry.class_code }}</td>
+                <td>
+                  {{ entry.course_code }} · {{ entry.evaluation_label }}
+                  <div class="small text-muted">{{ entry.evaluation_type }} ({{ entry.session }})</div>
+                </td>
+                <td>{{ entry.teacher }}</td>
+                <td><strong>{{ entry.valeur }} / {{ entry.bareme }}</strong></td>
+                <td><StatusBadge :status="entry.statut_note" /></td>
+              </tr>
+              <tr v-if="!filteredGradeEntries.length">
+                <td colspan="6" class="text-center text-muted py-3">Aucune note enregistrée pour ces critères.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+
       <template v-else-if="activeModule === 'validation'">
-        <p class="small text-muted">La validation confirme ou rejette un import. Elle ne remplace pas la délibération du jury ni la publication officielle des résultats.</p>
+        <p class="small text-muted">Validez ici les notes soumises par les enseignants ou importées par tableur avant de préparer une délibération.</p>
+        <h3 class="h6">Soumissions directes des enseignants</h3>
+        <div class="table-responsive mb-4">
+          <table class="sky-table table table-sm">
+            <thead><tr><th>Date</th><th>Cours / évaluation</th><th>Enseignant</th><th>Notes</th><th>État</th><th>Décision</th></tr></thead>
+            <tbody>
+              <tr v-for="submission in teacherSubmissions" :key="submission.id">
+                <td>{{ formatDateTime(submission.date_soumission) }}</td>
+                <td>{{ submission.course_code }} · {{ submission.evaluation }}</td>
+                <td>{{ submission.teacher_first_names }} {{ submission.teacher_last_name }}</td>
+                <td>{{ submission.lines }}</td>
+                <td><StatusBadge :status="submission.statut" /><small v-if="submission.commentaire_decision" class="d-block">{{ submission.commentaire_decision }}</small></td>
+                <td class="text-nowrap">
+                  <button v-if="submission.statut === 'SOUMISE'" class="btn btn-sm btn-outline-success me-1" type="button" :disabled="saving" @click="decideTeacherGradeSubmission(submission, 'VALIDER')">Valider</button>
+                  <button v-if="submission.statut === 'SOUMISE'" class="btn btn-sm btn-outline-danger" type="button" :disabled="saving" @click="decideTeacherGradeSubmission(submission, 'RETOURNER')">Retourner</button>
+                  <span v-if="submission.statut !== 'SOUMISE'" class="small text-muted">Historisée</span>
+                </td>
+              </tr>
+              <tr v-if="!teacherSubmissions.length"><td colspan="6" class="text-center text-muted">Aucune soumission directe à examiner.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h3 class="h6">Imports par feuille de notes</h3>
         <div class="table-responsive">
           <table class="sky-table table table-sm">
             <thead><tr><th>Date</th><th>Campagne</th><th>Évaluation</th><th>Enseignant</th><th>Lignes valides</th><th>Erreurs</th><th>État</th><th>Décision</th></tr></thead>
@@ -923,7 +1418,7 @@ watch(selectedSemesterId, loadCurriculum)
               <tr v-for="submission in submissions" :key="submission.id">
                 <td>{{ formatDateTime(submission.date_depot) }}</td><td>{{ submission.campagne ?? '—' }}</td>
                 <td>{{ submission.course_code }} · {{ submission.evaluation }}</td><td>{{ submission.teacher }}</td>
-                <td>{{ submission.valid_lines }}/{{ submission.lines_read }}</td><td>{{ submission.error_lines }}</td><td>{{ submission.statut }}</td>
+                <td>{{ submission.valid_lines }}/{{ submission.lines_read }}</td><td>{{ submission.error_lines }}</td><td><StatusBadge :status="submission.statut" /></td>
                 <td class="text-nowrap">
                   <button
                     v-if="['SOUMISE', 'A_CORRIGER'].includes(submission.statut)"
@@ -947,40 +1442,46 @@ watch(selectedSemesterId, loadCurriculum)
             </tbody>
           </table>
         </div>
-        <h3 class="h6 mt-4">Soumissions directes des enseignants</h3>
-        <div class="table-responsive">
-          <table class="sky-table table table-sm">
-            <thead><tr><th>Date</th><th>Cours / évaluation</th><th>Enseignant</th><th>Notes</th><th>État</th><th>Décision</th></tr></thead>
-            <tbody>
-              <tr v-for="submission in teacherSubmissions" :key="submission.id">
-                <td>{{ formatDateTime(submission.date_soumission) }}</td>
-                <td>{{ submission.course_code }} · {{ submission.evaluation }}</td>
-                <td>{{ submission.teacher_first_names }} {{ submission.teacher_last_name }}</td>
-                <td>{{ submission.lines }}</td>
-                <td>{{ submission.statut }}<small v-if="submission.commentaire_decision" class="d-block">{{ submission.commentaire_decision }}</small></td>
-                <td class="text-nowrap">
-                  <button v-if="submission.statut === 'SOUMISE'" class="btn btn-sm btn-outline-success me-1" type="button" :disabled="saving" @click="decideTeacherGradeSubmission(submission, 'VALIDER')">Valider</button>
-                  <button v-if="submission.statut === 'SOUMISE'" class="btn btn-sm btn-outline-danger" type="button" :disabled="saving" @click="decideTeacherGradeSubmission(submission, 'RETOURNER')">Retourner</button>
-                  <span v-if="submission.statut !== 'SOUMISE'">Historisée</span>
-                </td>
-              </tr>
-              <tr v-if="!teacherSubmissions.length"><td colspan="6" class="text-center text-muted">Aucune soumission directe à examiner.</td></tr>
-            </tbody>
-          </table>
-        </div>
       </template>
 
       <template v-else-if="activeModule === 'deliberations'">
-        <p class="small text-muted">
-          Les notes validées sont normalisées sur 20. Le MCC vaut 40 % du TP et 60 % du devoir
-          (ou le devoir seul sans TP); la note finale vaut (MCC + 2 × examen) ÷ 3.
-          La moyenne semestrielle est pondérée par les coefficients. Les crédits ne sont acquis
-          que pour un module dont la note finale atteint 10/20.
-        </p>
-        <div class="row g-3">
-          <div class="col-lg-5">
-            <section class="workflow-form">
-              <h3 class="h6">Coefficients de la maquette</h3>
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 no-print">
+          <p class="small text-muted mb-0">
+            Consultez les délibérations effectuées ou préparez une nouvelle session pour un semestre.
+          </p>
+          <div class="d-flex flex-wrap gap-2">
+            <button
+              class="btn btn-primary btn-sm"
+              type="button"
+              @click="prepareDeliberationOpen = !prepareDeliberationOpen"
+            >
+              <i class="fas fa-calculator me-1" aria-hidden="true" />
+              {{ prepareDeliberationOpen ? 'Masquer la préparation' : 'Préparer la délibération' }}
+            </button>
+            <button
+              class="btn btn-outline-secondary btn-sm"
+              type="button"
+              @click="coefficientsOpen = !coefficientsOpen"
+            >
+              <i class="fas fa-sliders-h me-1" aria-hidden="true" />
+              {{ coefficientsOpen ? 'Masquer les coefficients' : 'Coefficients de la maquette' }}
+            </button>
+            <button
+              v-if="pendingValidationCount"
+              class="btn btn-outline-warning btn-sm"
+              type="button"
+              @click="activeModule = 'validation'"
+            >
+              <i class="fas fa-check-double me-1" aria-hidden="true" />
+              Valider les notes en attente ({{ pendingValidationCount }})
+            </button>
+          </div>
+        </div>
+
+        <form v-if="prepareDeliberationOpen" class="workflow-form mb-3 no-print" @submit.prevent="calculateDeliberation">
+          <h3 class="h6">Préparer une nouvelle délibération</h3>
+          <div class="row g-2 align-items-end">
+            <div class="col-md-4">
               <label>Semestre
                 <select v-model="selectedSemesterId" class="form-select form-select-sm">
                   <option value="" disabled>Choisir un semestre</option>
@@ -989,47 +1490,401 @@ watch(selectedSemesterId, loadCurriculum)
                   </option>
                 </select>
               </label>
-              <div v-if="curriculum.length" class="table-responsive">
-                <table class="sky-table table table-sm align-middle">
-                  <thead><tr><th>Module</th><th>Crédits</th><th>Coefficient</th><th>Action</th></tr></thead>
-                  <tbody>
-                    <tr v-for="module in curriculum" :key="module.ue_element_id">
-                      <td>{{ module.code_ec }} · {{ module.intitule }}</td>
-                      <td>{{ module.credits }}</td>
-                      <td>
-                        <input
-                          v-model.number="coefficientValues[module.ue_element_id]"
-                          class="form-control form-control-sm"
-                          type="number"
-                          min="0.001"
-                          step="0.001"
-                          :aria-label="`Coefficient ${module.code_ec}`"
-                        />
-                      </td>
-                      <td>
-                        <button class="btn btn-sm btn-outline-primary" type="button" :disabled="saving" @click="saveCoefficient(module)">
-                          Enregistrer
-                        </button>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-              <p v-else class="small text-muted mb-0">Aucun module dans ce semestre.</p>
-            </section>
-
-            <form class="workflow-form mt-3" @submit.prevent="calculateDeliberation">
-              <h3 class="h6">Préparer la délibération</h3>
+            </div>
+            <div class="col-md-4">
               <label>Date limite des réclamations
                 <input v-model="appealDeadline" class="form-control form-control-sm" type="datetime-local" required />
               </label>
-              <p class="form-hint">Le calcul est refusé si des coefficients ou notes d’évaluation validées manquent.</p>
+            </div>
+            <div class="col-md-4">
               <button class="btn btn-primary btn-sm" type="submit" :disabled="saving || !selectedSemesterId">
                 Calculer et préparer
               </button>
-            </form>
-            <form class="workflow-form mt-3" @submit.prevent="setRetakeSchedule">
-              <h3 class="h6">Programmer le rattrapage</h3>
+            </div>
+          </div>
+          <p class="form-hint mb-0">Le calcul est refusé si des coefficients ou notes d’évaluation validées manquent.</p>
+        </form>
+
+        <section v-if="coefficientsOpen" class="workflow-form mb-3 no-print">
+          <h3 class="h6">Coefficients de la maquette</h3>
+          <label class="mb-2" style="max-width: 320px">Semestre
+            <select v-model="selectedSemesterId" class="form-select form-select-sm">
+              <option value="" disabled>Choisir un semestre</option>
+              <option v-for="semester in semesters" :key="semester.id" :value="semester.id">
+                {{ semester.annee }} · {{ semester.libelle }}
+              </option>
+            </select>
+          </label>
+          <div v-if="curriculum.length" class="table-responsive">
+            <table class="sky-table table table-sm align-middle mb-0">
+              <thead><tr><th>Module</th><th>Crédits</th><th>Coefficient</th><th>Action</th></tr></thead>
+              <tbody>
+                <tr v-for="module in curriculum" :key="module.ue_element_id">
+                  <td>{{ module.code_ec }} · {{ module.intitule }}</td>
+                  <td>{{ module.credits }}</td>
+                  <td>
+                    <input
+                      v-model.number="coefficientValues[module.ue_element_id]"
+                      class="form-control form-control-sm"
+                      type="number"
+                      min="0.001"
+                      step="0.001"
+                      :aria-label="`Coefficient ${module.code_ec}`"
+                    />
+                  </td>
+                  <td>
+                    <button class="btn btn-sm btn-outline-primary" type="button" :disabled="saving" @click="saveCoefficient(module)">
+                      Enregistrer
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-else class="small text-muted mb-0">Aucun module dans ce semestre.</p>
+        </section>
+
+        <template v-if="proclamation && selectedProclamationStudent">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 no-print">
+            <button class="btn btn-outline-secondary btn-sm" type="button" @click="selectedProclamationStudent = null">
+              ← Retour à la proclamation globale
+            </button>
+            <button class="btn btn-primary btn-sm" type="button" @click="printProclamation">
+              <i class="fas fa-print me-1" aria-hidden="true" />Imprimer le relevé / PDF
+            </button>
+          </div>
+
+          <div class="eni-printable-sheet">
+          <div class="eni-official-sheet-header">
+            <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+              <div>
+                <div class="small fw-semibold text-uppercase text-muted">
+                  École Nationale d’Ingénieurs Abderhamane Baba Touré — ENI-ABT · Direction Générale
+                </div>
+                <h3 class="h5 mb-1 mt-1">
+                  Relevé de notes individuel — {{ proclamation.deliberation.annee }}
+                </h3>
+                <div class="small text-muted">
+                  D.E.R. {{ proclamation.deliberation.departement }} · {{ proclamation.deliberation.semestre_libelle }} ({{ proclamation.deliberation.semestre }})
+                </div>
+              </div>
+              <StatusBadge :status="proclamation.deliberation.statut" />
+            </div>
+            <div class="mt-3 pt-2 border-top d-flex flex-wrap gap-4 small">
+              <div><span class="text-muted">Étudiant :</span> <strong>{{ selectedProclamationStudent.nom }} {{ selectedProclamationStudent.prenoms }}</strong></div>
+              <div><span class="text-muted">Matricule :</span> <strong class="eni-ref-code">{{ selectedProclamationStudent.matricule }}</strong></div>
+              <div><span class="text-muted">Décision semestre :</span> <StatusBadge :status="selectedProclamationStudent.statut" /></div>
+            </div>
+          </div>
+
+          <div class="eni-kpi-grid mb-3">
+            <article class="eni-kpi-card">
+              <div class="eni-kpi-label">Moyenne du semestre</div>
+              <div class="eni-kpi-value">
+                {{ selectedProclamationStudent.moyenne_semestre != null ? selectedProclamationStudent.moyenne_semestre.toFixed(2) : '—' }}
+                <span class="fs-6 fw-normal text-muted">/ 20</span>
+              </div>
+            </article>
+            <article class="eni-kpi-card is-gold">
+              <div class="eni-kpi-label">Crédits obtenus</div>
+              <div class="eni-kpi-value">{{ selectedProclamationStudent.credits_obtenus }} / {{ selectedProclamationStudent.credits_prevus }}</div>
+            </article>
+            <article class="eni-kpi-card is-success">
+              <div class="eni-kpi-label">Reste à obtenir</div>
+              <div class="eni-kpi-value">{{ selectedProclamationStudent.reste_credits }}</div>
+            </article>
+          </div>
+
+          <div class="table-responsive">
+            <table class="sky-table table table-sm table-bordered align-middle mb-0">
+              <thead>
+                <tr>
+                  <th>UE</th>
+                  <th>Module (EC)</th>
+                  <th class="text-center">MCC</th>
+                  <th class="text-center">NEF</th>
+                  <th class="text-center">Moyenne / 20</th>
+                  <th class="text-center">Coeff.</th>
+                  <th class="text-center">Crédits</th>
+                  <th class="text-center">Observation</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="mod in proclamation.modules" :key="mod.ue_element_id">
+                  <td>
+                    <strong>{{ mod.code_ue }}</strong>
+                    <div class="small text-muted">{{ mod.ue_intitule }}</div>
+                  </td>
+                  <td>{{ mod.code_ec }} · {{ mod.ec_intitule }}</td>
+                  <td class="text-center">{{ studentModuleResult(selectedProclamationStudent, mod.ue_element_id)?.mcc?.toFixed(2) ?? '—' }}</td>
+                  <td class="text-center">{{ studentModuleResult(selectedProclamationStudent, mod.ue_element_id)?.nef?.toFixed(2) ?? '—' }}</td>
+                  <td class="text-center fw-bold">{{ studentModuleResult(selectedProclamationStudent, mod.ue_element_id)?.moyenne?.toFixed(2) ?? '—' }}</td>
+                  <td class="text-center">{{ mod.coefficient }}</td>
+                  <td class="text-center">
+                    {{ studentModuleResult(selectedProclamationStudent, mod.ue_element_id)?.credits_obtenus ?? 0 }} / {{ mod.credits_prevus }}
+                  </td>
+                  <td class="text-center">
+                    <StatusBadge
+                      v-if="studentModuleResult(selectedProclamationStudent, mod.ue_element_id)"
+                      :status="studentModuleResult(selectedProclamationStudent, mod.ue_element_id)!.statut_validation"
+                    />
+                    <span v-else>—</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="eni-official-sheet-footer">
+            <div class="text-end small">
+              <div>Bamako, le {{ new Date().toLocaleDateString('fr-FR') }}</div>
+              <div class="fw-semibold mt-1">Le Chef de D.E.R. {{ proclamation.deliberation.departement_code }}</div>
+            </div>
+          </div>
+          </div>
+        </template>
+
+        <template v-else-if="proclamation">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 no-print">
+            <button class="btn btn-outline-secondary btn-sm" type="button" @click="proclamation = null">
+              ← Retour aux délibérations
+            </button>
+            <div class="d-flex flex-wrap gap-2">
+              <input
+                v-model="proclamationSearch"
+                type="search"
+                class="form-control form-control-sm"
+                style="width: 220px"
+                placeholder="Filtrer par matricule ou nom…"
+                aria-label="Filtrer les étudiants"
+              />
+              <button class="btn btn-outline-secondary btn-sm" type="button" @click="exportProclamationCsv">
+                <i class="fas fa-file-csv me-1" aria-hidden="true" />Exporter CSV
+              </button>
+              <button class="btn btn-primary btn-sm" type="button" @click="printProclamation">
+                <i class="fas fa-print me-1" aria-hidden="true" />Imprimer / PDF
+              </button>
+            </div>
+          </div>
+
+          <div class="eni-printable-sheet">
+          <div class="eni-official-sheet-header">
+            <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+              <div>
+                <div class="small fw-semibold text-uppercase text-muted">
+                  École Nationale d’Ingénieurs Abderhamane Baba Touré — ENI-ABT · Direction Générale
+                </div>
+                <h3 class="h5 mb-1 mt-1">
+                  Proclamation globale des résultats — {{ proclamation.deliberation.annee }}
+                </h3>
+                <div class="small text-muted">
+                  D.E.R. {{ proclamation.deliberation.departement }} · {{ proclamation.deliberation.semestre_libelle }} ({{ proclamation.deliberation.semestre }})
+                </div>
+              </div>
+              <StatusBadge :status="proclamation.deliberation.statut" />
+            </div>
+          </div>
+
+          <div v-if="filteredProclamationStudents.length" class="table-responsive">
+            <table class="sky-table table table-sm table-bordered align-middle mb-0">
+              <thead>
+                <tr>
+                  <th rowspan="2">N°</th>
+                  <th rowspan="2">Matricule &amp; Étudiant</th>
+                  <th v-for="mod in proclamation.modules" :key="mod.ue_element_id" colspan="5" class="text-center">
+                    <div>{{ mod.code_ue }} · {{ mod.code_ec }}</div>
+                    <div class="fw-normal text-lowercase" style="font-size: 0.7rem">{{ mod.ec_intitule }}</div>
+                  </th>
+                  <th rowspan="2" class="text-center">Total crédits</th>
+                  <th rowspan="2" class="text-center">Crédits obtenus</th>
+                  <th rowspan="2" class="text-center">Reste</th>
+                  <th rowspan="2" class="text-center">Moyenne</th>
+                  <th rowspan="2" class="text-center no-print">Relevé</th>
+                </tr>
+                <tr>
+                  <template v-for="mod in proclamation.modules" :key="`${mod.ue_element_id}-sub`">
+                    <th class="text-center">MCC</th>
+                    <th class="text-center">NEF</th>
+                    <th class="text-center">MOY</th>
+                    <th class="text-center">CRE</th>
+                    <th class="text-center">Obs.</th>
+                  </template>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(st, idx) in filteredProclamationStudents" :key="st.inscription_id">
+                  <td>{{ idx + 1 }}</td>
+                  <td class="text-nowrap">
+                    <div class="fw-semibold">{{ st.nom }} {{ st.prenoms }}</div>
+                    <div class="small text-muted">{{ st.matricule }}</div>
+                  </td>
+                  <template v-for="mod in proclamation.modules" :key="`${st.inscription_id}-${mod.ue_element_id}`">
+                    <td class="text-center">{{ studentModuleResult(st, mod.ue_element_id)?.mcc?.toFixed(2) ?? '—' }}</td>
+                    <td class="text-center">{{ studentModuleResult(st, mod.ue_element_id)?.nef?.toFixed(2) ?? '—' }}</td>
+                    <td class="text-center fw-semibold">{{ studentModuleResult(st, mod.ue_element_id)?.moyenne?.toFixed(2) ?? '—' }}</td>
+                    <td class="text-center">{{ studentModuleResult(st, mod.ue_element_id)?.credits_obtenus ?? '—' }}</td>
+                    <td class="text-center">
+                      <StatusBadge
+                        v-if="studentModuleResult(st, mod.ue_element_id)"
+                        :status="studentModuleResult(st, mod.ue_element_id)!.statut_validation"
+                      />
+                      <span v-else>—</span>
+                    </td>
+                  </template>
+                  <td class="text-center">{{ st.credits_prevus }}</td>
+                  <td class="text-center fw-semibold">{{ st.credits_obtenus }}</td>
+                  <td class="text-center">{{ st.reste_credits }}</td>
+                  <td class="text-center fw-bold">{{ st.moyenne_semestre != null ? st.moyenne_semestre.toFixed(2) : '—' }}</td>
+                  <td class="text-center no-print">
+                    <button class="btn btn-sm btn-outline-primary" type="button" @click="selectedProclamationStudent = st">
+                      Relevé
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-else class="small text-muted">Aucun étudiant dans cette délibération.</p>
+
+          <div class="eni-official-sheet-footer">
+            <div class="text-end small">
+              <div>Bamako, le {{ new Date().toLocaleDateString('fr-FR') }}</div>
+              <div class="fw-semibold mt-1">Le Chef de D.E.R. {{ proclamation.deliberation.departement_code }}</div>
+            </div>
+          </div>
+          </div>
+        </template>
+
+        <template v-else>
+        <h3 class="h6">Délibérations effectuées</h3>
+        <div class="table-responsive">
+          <table class="sky-table table table-sm align-middle">
+            <thead><tr><th>Semestre</th><th>Étudiants</th><th>Délai de recours</th><th>État</th><th>Action</th></tr></thead>
+            <tbody>
+              <tr v-for="deliberation in deliberations" :key="deliberation.id">
+                <td>{{ deliberation.annee }} · {{ deliberation.semestre_libelle }}</td>
+                <td>{{ deliberation.effectif }}</td>
+                <td>{{ formatDateTime(deliberation.date_limite_reclamation) }}</td>
+                <td><StatusBadge :status="deliberation.statut" /></td>
+                <td class="d-flex flex-wrap gap-1">
+                  <button
+                    class="btn btn-sm btn-outline-primary"
+                    type="button"
+                    :disabled="loadingProclamation"
+                    @click="openProclamation(deliberation)"
+                  >Proclamation</button>
+                  <button
+                    v-if="deliberation.statut === 'PREPAREE'"
+                    class="btn btn-sm btn-outline-success"
+                    type="button"
+                    :disabled="saving"
+                    @click="publishDeliberation(deliberation)"
+                  >Valider et publier</button>
+                  <span v-else class="small text-muted align-self-center">Publiée</span>
+                </td>
+              </tr>
+              <tr v-if="!deliberations.length"><td colspan="5" class="text-center text-muted py-3">Aucune délibération enregistrée.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        </template>
+      </template>
+
+      <template v-else-if="activeModule === 'appeals'">
+        <p class="small text-muted mb-3">
+          Liste des réclamations étudiantes sur les résultats publiés. Ouvrez le détail d’une ligne pour instruire la demande.
+        </p>
+        <div class="table-responsive">
+          <table class="sky-table table table-sm align-middle">
+            <thead><tr><th>Étudiant / module</th><th>Motif</th><th>Pièce</th><th>État</th><th>Détails</th></tr></thead>
+            <tbody>
+              <tr v-for="appeal in gradeAppeals" :key="appeal.id">
+                <td>
+                  <strong>{{ appeal.matricule }} · {{ appeal.prenoms }} {{ appeal.nom }}</strong>
+                  <div class="small text-muted">{{ appeal.code_ec }} · {{ appeal.module }}</div>
+                </td>
+                <td>{{ appeal.motif }}</td>
+                <td>
+                  <button v-if="appeal.piece_id" class="btn btn-sm btn-link p-0" type="button" @click="downloadAppealAttachment(appeal)">
+                    {{ appeal.piece_name ?? 'Télécharger' }}
+                  </button>
+                  <span v-else>—</span>
+                </td>
+                <td><StatusBadge :status="appeal.statut" /></td>
+                <td>
+                  <button
+                    class="btn btn-sm btn-outline-primary"
+                    type="button"
+                    @click="selectedAppeal = appeal; prepareAppealCorrection(appeal)"
+                  >
+                    {{ appeal.statut === 'SOUMISE' ? 'Voir détails / Traiter' : 'Voir détails' }}
+                  </button>
+                </td>
+              </tr>
+              <tr v-if="!gradeAppeals.length"><td colspan="5" class="text-center text-muted py-3">Aucune réclamation enregistrée.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div v-if="selectedAppeal" class="dialog-backdrop" @click.self="selectedAppeal = null">
+          <section class="edit-dialog" role="dialog" aria-modal="true" aria-labelledby="appeal-detail-title" style="max-width: 640px; width: 100%">
+            <div class="d-flex justify-content-between align-items-start mb-3">
+              <div>
+                <p class="small text-muted mb-1">RÉCLAMATION ÉTUDIANTE</p>
+                <h3 id="appeal-detail-title" class="h5 mb-0">{{ selectedAppeal.matricule }} · {{ selectedAppeal.prenoms }} {{ selectedAppeal.nom }}</h3>
+              </div>
+              <button class="btn btn-sm btn-light" type="button" aria-label="Fermer" @click="selectedAppeal = null">
+                <i class="fas fa-times" aria-hidden="true" />
+              </button>
+            </div>
+            <dl class="row small mb-3">
+              <dt class="col-4 text-muted">Module</dt><dd class="col-8">{{ selectedAppeal.code_ec }} · {{ selectedAppeal.module }}</dd>
+              <dt class="col-4 text-muted">Motif</dt><dd class="col-8">{{ selectedAppeal.motif }}</dd>
+              <dt class="col-4 text-muted">Statut</dt><dd class="col-8"><StatusBadge :status="selectedAppeal.statut" /></dd>
+              <dt v-if="selectedAppeal.commentaire_decision" class="col-4 text-muted">Décision</dt>
+              <dd v-if="selectedAppeal.commentaire_decision" class="col-8">{{ selectedAppeal.commentaire_decision }}</dd>
+            </dl>
+            <div v-if="selectedAppeal.statut === 'SOUMISE'" class="workflow-form">
+              <label>Motif de décision
+                <input v-model="appealDecisionComments[selectedAppeal.id]" class="form-control form-control-sm" maxlength="2000" placeholder="Motif de décision" />
+              </label>
+              <div v-if="appealAssessments[selectedAppeal.id]?.length" class="mt-2">
+                <label>Évaluation à corriger
+                  <select v-model="appealCorrection(selectedAppeal.id).noteId" class="form-select form-select-sm">
+                    <option v-for="assessment in appealAssessments[selectedAppeal.id]" :key="assessment.note_id" :value="assessment.note_id">
+                      {{ assessment.evaluation }} · {{ assessment.categorie }} · {{ assessment.session }} ({{ assessment.note_actuelle }}/{{ assessment.bareme }})
+                    </option>
+                  </select>
+                </label>
+                <label class="mt-2">Nouvelle note
+                  <input
+                    v-model.number="appealCorrection(selectedAppeal.id).correctedValue"
+                    class="form-control form-control-sm"
+                    type="number"
+                    min="0"
+                    :max="selectedAppealScale(selectedAppeal.id)"
+                    step="0.01"
+                  />
+                </label>
+              </div>
+              <div class="d-flex flex-wrap justify-content-end gap-2 mt-3">
+                <button class="btn btn-sm btn-outline-danger" type="button" :disabled="saving" @click="decideGradeAppeal(selectedAppeal, 'REJETER')">
+                  Rejeter
+                </button>
+                <button class="btn btn-sm btn-success" type="button" :disabled="saving" @click="decideGradeAppeal(selectedAppeal, 'ACCEPTER')">
+                  Approuver et recalculer
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </template>
+
+      <template v-else-if="activeModule === 'retakes'">
+        <div class="row g-3">
+          <div class="col-lg-5">
+            <form class="workflow-form" @submit.prevent="setRetakeSchedule">
+              <h3 class="h6">Programmer une session de rattrapage</h3>
               <p class="form-hint">La date doit être postérieure à la fin des deux semestres de l’année choisie.</p>
               <label>Année académique
                 <select v-model="retakeYearId" class="form-select form-select-sm" required>
@@ -1040,91 +1895,22 @@ watch(selectedSemesterId, loadCurriculum)
               <label>Date et heure de la session
                 <input v-model="retakeDate" class="form-control form-control-sm" type="datetime-local" required />
               </label>
-              <button class="btn btn-outline-primary btn-sm" type="submit" :disabled="saving || !retakeYearId">
+              <button class="btn btn-primary btn-sm" type="submit" :disabled="saving || !retakeYearId">
                 Fixer la date
               </button>
-              <ul v-if="retakeSchedules.length" class="small mt-2 mb-0">
-                <li v-for="schedule in retakeSchedules" :key="schedule.id">
-                  {{ schedule.annee }} · {{ formatDateTime(schedule.date_session) }}
-                </li>
-              </ul>
             </form>
           </div>
           <div class="col-lg-7">
-            <h3 class="h6">Délibérations</h3>
+            <h3 class="h6">Sessions de rattrapage programmées</h3>
             <div class="table-responsive">
               <table class="sky-table table table-sm align-middle">
-                <thead><tr><th>Semestre</th><th>Étudiants</th><th>Délai de recours</th><th>État</th><th>Action</th></tr></thead>
+                <thead><tr><th>Année académique</th><th>Date et heure</th></tr></thead>
                 <tbody>
-                  <tr v-for="deliberation in deliberations" :key="deliberation.id">
-                    <td>{{ deliberation.annee }} · {{ deliberation.semestre_libelle }}</td>
-                    <td>{{ deliberation.effectif }}</td>
-                    <td>{{ formatDateTime(deliberation.date_limite_reclamation) }}</td>
-                    <td>{{ deliberation.statut }}</td>
-                    <td>
-                      <button
-                        v-if="deliberation.statut === 'PREPAREE'"
-                        class="btn btn-sm btn-outline-success"
-                        type="button"
-                        :disabled="saving"
-                        @click="publishDeliberation(deliberation)"
-                      >Valider et publier</button>
-                      <span v-else class="small text-muted">Publié</span>
-                    </td>
+                  <tr v-for="schedule in retakeSchedules" :key="schedule.id">
+                    <td>{{ schedule.annee }}</td>
+                    <td>{{ formatDateTime(schedule.date_session) }}</td>
                   </tr>
-                  <tr v-if="!deliberations.length"><td colspan="5" class="text-center text-muted">Aucune délibération.</td></tr>
-                </tbody>
-              </table>
-            </div>
-            <h3 class="h6 mt-3">Réclamations étudiantes</h3>
-            <div class="table-responsive">
-              <table class="sky-table table table-sm align-middle">
-                <thead><tr><th>Étudiant / module</th><th>Motif</th><th>Pièce</th><th>État</th><th>Décision du chef</th></tr></thead>
-                <tbody>
-                  <tr v-for="appeal in gradeAppeals" :key="appeal.id">
-                    <td>{{ appeal.matricule }} · {{ appeal.prenoms }} {{ appeal.nom }}<div class="small text-muted">{{ appeal.code_ec }} · {{ appeal.module }}</div></td>
-                    <td>{{ appeal.motif }}</td>
-                    <td>
-                      <button v-if="appeal.piece_id" class="btn btn-sm btn-link p-0" type="button" @click="downloadAppealAttachment(appeal)">
-                        {{ appeal.piece_name ?? 'Télécharger' }}
-                      </button>
-                      <span v-else>—</span>
-                    </td>
-                    <td>{{ appeal.statut }}</td>
-                    <td v-if="appeal.statut === 'SOUMISE'" style="min-width: 220px">
-                      <input v-model="appealDecisionComments[appeal.id]" class="form-control form-control-sm mb-1" maxlength="2000" placeholder="Motif de décision" />
-                      <div class="d-flex flex-wrap gap-1">
-                        <button class="btn btn-sm btn-outline-success" type="button" :disabled="saving" @click="prepareAppealCorrection(appeal)">
-                          {{ correctionOpen[appeal.id] ? 'Masquer la correction' : 'Accepter et corriger' }}
-                        </button>
-                        <button class="btn btn-sm btn-outline-danger" type="button" :disabled="saving" @click="decideGradeAppeal(appeal, 'REJETER')">Rejeter</button>
-                      </div>
-                      <div v-if="correctionOpen[appeal.id]" class="mt-2">
-                        <label class="small">Évaluation à corriger
-                          <select v-model="appealCorrection(appeal.id).noteId" class="form-select form-select-sm">
-                            <option v-for="assessment in appealAssessments[appeal.id]" :key="assessment.note_id" :value="assessment.note_id">
-                              {{ assessment.evaluation }} · {{ assessment.categorie }} · {{ assessment.session }} ({{ assessment.note_actuelle }}/{{ assessment.bareme }})
-                            </option>
-                          </select>
-                        </label>
-                        <label class="small mt-1">Nouvelle note
-                          <input
-                            v-model.number="appealCorrection(appeal.id).correctedValue"
-                            class="form-control form-control-sm"
-                            type="number"
-                            min="0"
-                            :max="selectedAppealScale(appeal.id)"
-                            step="0.01"
-                          />
-                        </label>
-                        <button class="btn btn-sm btn-success mt-1" type="button" :disabled="saving" @click="decideGradeAppeal(appeal, 'ACCEPTER')">
-                          Approuver et recalculer
-                        </button>
-                      </div>
-                    </td>
-                    <td v-else>{{ appeal.commentaire_decision }}</td>
-                  </tr>
-                  <tr v-if="!gradeAppeals.length"><td colspan="5" class="text-center text-muted">Aucune réclamation.</td></tr>
+                  <tr v-if="!retakeSchedules.length"><td colspan="2" class="text-center text-muted py-3">Aucune session de rattrapage programmée.</td></tr>
                 </tbody>
               </table>
             </div>
@@ -1404,8 +2190,30 @@ watch(selectedSemesterId, loadCurriculum)
         </form>
       </section>
     </div>
-  </section>
-</template>
+      <div v-if="gradePolicyOpen" class="dialog-backdrop" @click.self="gradePolicyOpen = false">
+        <section class="edit-dialog" role="dialog" aria-modal="true" aria-labelledby="grade-policy-title" style="max-width: 560px; width: 100%">
+          <div class="d-flex justify-content-between align-items-start mb-3">
+            <div>
+              <p class="small text-muted mb-1">AIDE CONTEXTUELLE</p>
+              <h3 id="grade-policy-title" class="h5 mb-0">Politique des notes</h3>
+            </div>
+            <button class="btn btn-sm btn-light" type="button" aria-label="Fermer" @click="gradePolicyOpen = false">
+              <i class="fas fa-times" aria-hidden="true" />
+            </button>
+          </div>
+          <ul class="small mb-3">
+            <li>Les notes validées sont normalisées sur 20.</li>
+            <li>Le MCC vaut 40 % du TP et 60 % du devoir (ou le devoir seul sans TP).</li>
+            <li>La note finale vaut <code>(MCC + 2 × examen) ÷ 3</code>.</li>
+            <li>La moyenne semestrielle est pondérée par les coefficients ; les crédits sont acquis à partir de 10/20.</li>
+          </ul>
+          <div class="d-flex justify-content-end">
+            <button class="btn btn-primary btn-sm" type="button" @click="gradePolicyOpen = false">Fermer</button>
+          </div>
+        </section>
+      </div>
+    </section>
+  </template>
 
 <style scoped>
 .workflow-form {

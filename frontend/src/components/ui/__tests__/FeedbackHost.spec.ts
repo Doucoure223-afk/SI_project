@@ -4,6 +4,7 @@ import FeedbackHost from '../FeedbackHost.vue'
 import StateNotice from '../StateNotice.vue'
 import {
   askConfirmation,
+  askInput,
   clearAllFeedback,
   feedbackState,
   pushToast,
@@ -83,5 +84,33 @@ describe('FeedbackHost and StateNotice', () => {
     await flushPromises()
     expect(host.get('[role="dialog"]').text()).toContain('NET_UNAVAILABLE')
     expect(host.get('[role="dialog"]').text()).toContain('Connexion réseau interrompue.')
+  })
+
+  it('validates and resolves accessible input dialog via submit and Escape key', async () => {
+    const wrapper = mount(FeedbackHost)
+
+    const p1 = askInput({
+      title: 'Motif du rejet',
+      message: 'Précisez le motif.',
+      label: 'Motif',
+      required: true,
+    })
+    await flushPromises()
+
+    await wrapper.get('form[role="dialog"]').trigger('submit')
+    expect(wrapper.text()).toContain('Ce champ est obligatoire.')
+
+    await wrapper.get('#eni-prompt-input').setValue('  Notes incomplètes  ')
+    await wrapper.get('form[role="dialog"]').trigger('submit')
+    expect(await p1).toBe('Notes incomplètes')
+
+    const p2 = askInput({
+      title: 'Annulation',
+      message: 'Test Escape',
+      label: 'Motif',
+    })
+    await flushPromises()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(await p2).toBeNull()
   })
 })

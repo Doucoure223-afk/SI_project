@@ -1,16 +1,20 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import SkyLearnLayout from '../components/SkyLearnLayout.vue'
+import StateNotice from '../components/ui/StateNotice.vue'
 import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
 import PortalMismatchBanner from '../components/ui/PortalMismatchBanner.vue'
+import StatusBadge from '../components/ui/StatusBadge.vue'
 import IamAdminPanel from '../components/IamAdminPanel.vue'
+import { formatColumnLabel } from '../utils/formatters'
 import eniLogo from '../assets/eni-abt-logo.png'
-import { askConfirmation } from '../utils/feedback'
+import { askConfirmation, watchFeedbackToast } from '../utils/feedback'
 import { resolvePortalMismatch, type PortalMismatchInfo } from '../utils/portalAuth'
 import {
   administrationApi,
   authApi,
   clearApiCredentials,
+  isServiceUnavailableError,
   restorePortalCredentials,
   setPortalCredentials,
   type Column,
@@ -41,6 +45,7 @@ const search = ref('')
 const login = ref('')
 const password = ref('')
 const authenticated = ref(false)
+const restoringSession = ref(Boolean(restorePortalCredentials()))
 const studentCandidates = ref<StudentAccountOption[]>([])
 const studentAccount = ref({ studentId: '', login: '', email: '', initialPassword: '' })
 const accountMessage = ref('')
@@ -97,8 +102,19 @@ const handoverError = ref('')
 const selectedHandoverTeacher = computed(() =>
   mandatesState.value.eligibleTeachers.find((t) => t.id === handoverForm.value.teacherId) ?? null,
 )
-const adminSection = ref<'all' | 'accounts' | 'audit' | 'announcements' | 'referentiel'>('all')
+const adminSection = ref<'all' | 'accounts' | 'records' | 'iam' | 'audit' | 'announcements' | 'referentiel'>('accounts')
+const accountFocus = ref<'all' | 'students' | 'teachers' | 'mandates'>('all')
 const iamRefreshKey = ref(0)
+watchFeedbackToast(error, 'error')
+watchFeedbackToast(studentRecordError, 'error')
+watchFeedbackToast(handoverError, 'error')
+watchFeedbackToast(accountMessage, 'success')
+watchFeedbackToast(passwordResetMessage, 'success')
+watchFeedbackToast(departmentHeadMessage, 'success')
+watchFeedbackToast(teacherAccountMessage, 'success')
+watchFeedbackToast(announcementMessage, 'success')
+watchFeedbackToast(studentRecordMessage, 'success')
+watchFeedbackToast(handoverMessage, 'success')
 const showTokenReset = ref(false)
 const tokenResetForm = ref({ token: '', newPassword: '' })
 const tokenResetFeedback = ref('')
@@ -439,15 +455,22 @@ function disconnect() {
 
 onMounted(async () => {
   const restoredLogin = restorePortalCredentials()
-  if (!restoredLogin) return
+  if (!restoredLogin) {
+    restoringSession.value = false
+    return
+  }
   login.value = restoredLogin
   connecting.value = true
   try {
     await loadAdminWorkspace()
-  } catch {
-    clearApiCredentials()
+  } catch (reason) {
+    if (!isServiceUnavailableError(reason)) {
+      clearApiCredentials()
+    }
+    error.value = reason instanceof Error ? reason.message : 'Restauration de la session impossible.'
   } finally {
     connecting.value = false
+    restoringSession.value = false
   }
 })
 </script>
@@ -465,7 +488,25 @@ onMounted(async () => {
     @logout="disconnect"
   >
     <template #navigation="{ closeSidebar }">
-      <li class="active"><RouterLink to="/administration" @click="closeSidebar"><i class="fas fa-user-tie" aria-hidden="true" />Administration</RouterLink></li>
+      <li :class="{ active: adminSection === 'accounts' }">
+        <a href="#admin-section" @click.prevent="adminSection = 'accounts'; closeSidebar()"><i class="fas fa-user-plus" aria-hidden="true" />Comptes &amp; Passation</a>
+      </li>
+      <li :class="{ active: adminSection === 'records' }">
+        <a href="#admin-section" @click.prevent="adminSection = 'records'; closeSidebar()"><i class="fas fa-id-card" aria-hidden="true" />Dossiers étudiants</a>
+      </li>
+      <li :class="{ active: adminSection === 'iam' }">
+        <a href="#admin-section" @click.prevent="adminSection = 'iam'; closeSidebar()"><i class="fas fa-user-shield" aria-hidden="true" />Rôles &amp; habilitations</a>
+      </li>
+      <li :class="{ active: adminSection === 'audit' }">
+        <a href="#admin-section" @click.prevent="adminSection = 'audit'; closeSidebar()"><i class="fas fa-history" aria-hidden="true" />Journal d’audit</a>
+      </li>
+      <li :class="{ active: adminSection === 'announcements' }">
+        <a href="#admin-section" @click.prevent="adminSection = 'announcements'; closeSidebar()"><i class="fas fa-bullhorn" aria-hidden="true" />Annonces</a>
+      </li>
+      <li :class="{ active: adminSection === 'referentiel' }">
+        <a href="#admin-section" @click.prevent="adminSection = 'referentiel'; closeSidebar()"><i class="fas fa-database" aria-hidden="true" />Données de référence ({{ resources.length }})</a>
+      </li>
+      <p class="others-label">Navigation transverse</p>
       <li><RouterLink to="/administration/imports-historiques" @click="closeSidebar"><i class="fas fa-file-import" aria-hidden="true" />Imports historiques</RouterLink></li>
       <li><RouterLink to="/" @click="closeSidebar"><i class="fas fa-tachometer-alt" aria-hidden="true" />Espace départemental</RouterLink></li>
     </template>
@@ -480,22 +521,33 @@ onMounted(async () => {
     <div v-if="authenticated" class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
       <div>
         <h1 class="title-1 mb-1">Administration SI ENI-ABT</h1>
-        <p class="text-muted mb-0">Gestion centralisée des comptes, mandats et référentiels du dictionnaire de données.</p>
+        <p class="text-muted mb-0">Gestion centralisée des comptes, des mandats départementaux et des données de référence.</p>
       </div>
       <div class="d-flex align-items-center gap-2">
         <RouterLink class="btn btn-outline-secondary btn-sm" to="/">← Espace départemental</RouterLink>
       </div>
     </div>
 
-    <section v-if="!authenticated" class="sky-login-page">
-      <div class="eni-auth-form-pane" style="max-width: 440px; width: 100%">
+    <section v-if="!authenticated && restoringSession" class="sky-panel my-4 mx-auto" style="max-width: 560px">
+      <StateNotice
+        kind="loading"
+        title="Restauration de votre session…"
+        message="Vérification de vos droits d’accès et rechargement de l’administration."
+      />
+    </section>
+
+    <section v-else-if="!authenticated" class="sky-login-page">
+      <div class="eni-auth-card-wrap">
         <div class="login-brand">
           <img class="login-logo" :src="eniLogo" alt="Logo officiel de l’ENI-ABT" />
         </div>
-        <form class="card" @submit.prevent="connect">
-          <h1 class="form-title"><i class="fas fa-user-shield me-2" aria-hidden="true" />Connexion — Administration</h1>
+        <form class="card eni-auth-card" @submit.prevent="connect">
+          <h1 class="form-title">
+            <span class="eni-auth-portal-badge">ENI-ABT · Administration</span>
+            <span class="d-block"><i class="fas fa-user-shield me-2" aria-hidden="true" />Connexion — Administration</span>
+          </h1>
           <div class="card-body">
-            <p class="text-muted small">Accès réservé aux administrateurs techniques pour les comptes et référentiels.</p>
+            <p class="text-muted small">Accès réservé aux administrateurs pour la gestion des comptes, des mandats et des données de référence.</p>
             <PortalMismatchBanner v-if="portalMismatch" :mismatch="portalMismatch" @reset="disconnect" />
             <p v-else-if="error" class="alert alert-danger py-2 small" role="alert">{{ error }}</p>
             <div class="mb-3">
@@ -552,24 +604,26 @@ onMounted(async () => {
         <div class="eni-kpi-meta">{{ announcements.length }} annonce(s) enregistrée(s)</div>
       </article>
       <article class="eni-kpi-card">
-        <div class="eni-kpi-label">Tables du référentiel</div>
+        <div class="eni-kpi-label">Données de référence</div>
         <div class="eni-kpi-value">{{ resources.length }}</div>
-        <div class="eni-kpi-meta">Dictionnaire actif</div>
+        <div class="eni-kpi-meta">Tables actives</div>
       </article>
     </section>
 
     <div v-if="authenticated" class="eni-section-tabs" role="tablist" aria-label="Filtrer les sections d’administration">
-      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'all' }" @click="adminSection = 'all'">Vue complète</button>
-      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'accounts' }" @click="adminSection = 'accounts'">Comptes &amp; Rôles</button>
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'accounts' }" @click="adminSection = 'accounts'">Comptes &amp; Passation</button>
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'records' }" @click="adminSection = 'records'">Dossiers étudiants</button>
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'iam' }" @click="adminSection = 'iam'">Rôles &amp; habilitations</button>
       <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'audit' }" @click="adminSection = 'audit'">Journal d’audit</button>
       <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'announcements' }" @click="adminSection = 'announcements'">Annonces</button>
-      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'referentiel' }" @click="adminSection = 'referentiel'">Référentiel ({{ resources.length }})</button>
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'referentiel' }" @click="adminSection = 'referentiel'">Données de référence ({{ resources.length }})</button>
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'all' }" @click="adminSection = 'all'">Vue complète</button>
     </div>
 
     <p v-if="authenticated && error" class="alert alert-danger py-2">{{ error }}</p>
 
     <div v-if="authenticated" class="row g-3">
-      <div v-if="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
+      <div v-if="adminSection === 'all' || adminSection === 'iam'" class="col-12">
         <IamAdminPanel :departments="departmentHeadOptions.departments" :refresh-key="iamRefreshKey" mode="accounts" @changed="connect" />
       </div>
       <div v-if="adminSection === 'audit'" class="col-12">
@@ -599,7 +653,7 @@ onMounted(async () => {
             <table class="sky-table table table-sm align-middle">
               <thead><tr><th>Titre</th><th>État</th><th>Publication</th><th>Action</th></tr></thead>
               <tbody><tr v-for="announcement in announcements" :key="announcement.id">
-                <td>{{ announcement.titre }}</td><td>{{ announcement.statut }}</td>
+                <td>{{ announcement.titre }}</td><td><StatusBadge :status="announcement.statut" /></td>
                 <td>{{ announcement.date_publication ? new Date(announcement.date_publication).toLocaleString('fr-FR') : '—' }}</td>
                 <td class="d-flex gap-1">
                   <button v-if="announcement.statut === 'BROUILLON'" class="btn btn-sm btn-outline-primary" type="button" @click="publishAnnouncement(announcement)">Publier</button>
@@ -610,7 +664,7 @@ onMounted(async () => {
           </div>
         </form>
       </div>
-      <div v-show="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
+      <div v-show="adminSection === 'all' || adminSection === 'records'" class="col-12">
         <section class="sky-panel">
           <h2 class="h5">Dossiers étudiants (Recherche &amp; Création anti-doublon)</h2>
           <p class="small text-muted">
@@ -628,7 +682,7 @@ onMounted(async () => {
               <input id="std-rec-prenoms" v-model="studentRecordForm.prenoms" class="form-control form-control-sm" minlength="2" maxlength="150" required @blur="checkStudentDuplicates" />
             </div>
             <div class="col-md-2">
-              <label class="form-label small" for="std-rec-matricule">Matricule (auto si vide)</label>
+              <label class="form-label small" for="std-rec-matricule">Matricule (automatique si vide)</label>
               <input id="std-rec-matricule" v-model="studentRecordForm.matricule" class="form-control form-control-sm" maxlength="50" @blur="checkStudentDuplicates" />
             </div>
             <div class="col-md-2">
@@ -678,7 +732,23 @@ onMounted(async () => {
           </div>
         </section>
       </div>
-      <div v-show="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
+      <div v-if="adminSection === 'accounts'" class="col-12">
+        <div class="eni-subfilter-pills" role="group" aria-label="Filtrer les formulaires de comptes">
+          <button type="button" class="eni-subfilter-pill" :class="{ 'is-active': accountFocus === 'all' }" @click="accountFocus = 'all'">
+            Tous les formulaires
+          </button>
+          <button type="button" class="eni-subfilter-pill" :class="{ 'is-active': accountFocus === 'students' }" @click="accountFocus = 'students'">
+            Comptes étudiants
+          </button>
+          <button type="button" class="eni-subfilter-pill" :class="{ 'is-active': accountFocus === 'teachers' }" @click="accountFocus = 'teachers'">
+            Comptes enseignants
+          </button>
+          <button type="button" class="eni-subfilter-pill" :class="{ 'is-active': accountFocus === 'mandates' }" @click="accountFocus = 'mandates'">
+            Chefs de département &amp; passation
+          </button>
+        </div>
+      </div>
+      <div v-show="adminSection === 'all' || (adminSection === 'accounts' && (accountFocus === 'all' || accountFocus === 'students'))" class="col-12">
         <form class="sky-panel" @submit.prevent="createStudentAccount">
           <h2 class="h5">Créer un compte étudiant</h2>
           <p class="small text-muted">Le compte est lié à un dossier étudiant et reçoit uniquement le rôle Étudiant. Choisissez un mot de passe initial d’au moins 12 caractères.</p>
@@ -712,10 +782,10 @@ onMounted(async () => {
           </div>
         </form>
       </div>
-      <div v-show="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
+      <div v-show="adminSection === 'all' || (adminSection === 'accounts' && (accountFocus === 'all' || accountFocus === 'students'))" class="col-12">
         <form id="student-password-reset-form" class="sky-panel" @submit.prevent="resetStudentPassword">
           <h2 class="h5">Réinitialiser le mot de passe étudiant</h2>
-          <p class="small text-muted">Cette opération remplace le mot de passe d’un compte étudiant actif. Le nouveau mot de passe n’est jamais affiché ni retourné par l’API.</p>
+          <p class="small text-muted">Cette opération remplace le mot de passe d’un compte étudiant actif. Le nouveau mot de passe n’est jamais affiché après enregistrement.</p>
           <p v-if="!linkedStudentAccounts.length" class="alert alert-light py-2" role="status">Aucun compte étudiant actif n’est disponible.</p>
           <p v-if="passwordResetMessage" class="alert alert-info py-2" role="status">{{ passwordResetMessage }}</p>
           <div class="row g-2 align-items-end">
@@ -738,7 +808,7 @@ onMounted(async () => {
           </div>
         </form>
       </div>
-      <div v-show="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
+      <div v-show="adminSection === 'all' || (adminSection === 'accounts' && (accountFocus === 'all' || accountFocus === 'mandates'))" class="col-12">
         <section class="sky-panel">
           <h2 class="h5">Passation de mandat — Chef de département</h2>
           <p class="small text-muted">
@@ -747,14 +817,14 @@ onMounted(async () => {
           <p v-if="handoverMessage" class="alert alert-success py-2 small" role="status">{{ handoverMessage }}</p>
           <p v-if="handoverError" class="alert alert-danger py-2 small" role="alert">{{ handoverError }}</p>
           <form class="row g-2 align-items-end mb-3" @submit.prevent="executeHandover">
-            <div class="col-md-3">
+            <div class="col-md-6 col-xl-3">
               <label class="form-label small" for="handover-dept">Département</label>
               <select id="handover-dept" v-model="handoverForm.departmentId" class="form-select form-select-sm" required>
                 <option value="" disabled>Choisir un département</option>
                 <option v-for="dept in departmentHeadOptions.departments" :key="dept.id" :value="dept.id">{{ dept.label }}</option>
               </select>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-6 col-xl-3">
               <label class="form-label small" for="handover-teacher">Enseignant titulaire</label>
               <select id="handover-teacher" v-model="handoverForm.teacherId" class="form-select form-select-sm" required>
                 <option value="" disabled>Choisir un enseignant</option>
@@ -763,15 +833,15 @@ onMounted(async () => {
                 </option>
               </select>
             </div>
-            <div class="col-md-2">
+            <div class="col-md-4 col-xl-2">
               <label class="form-label small" for="handover-from">Prise d’effet</label>
               <input id="handover-from" v-model="handoverForm.validFrom" class="form-control form-control-sm" type="date" required />
             </div>
-            <div class="col-md-2">
+            <div class="col-md-4 col-xl-2">
               <label class="form-label small" for="handover-ref">Référence nomination</label>
               <input id="handover-ref" v-model="handoverForm.appointmentReference" class="form-control form-control-sm" maxlength="100" required />
             </div>
-            <div class="col-md-2">
+            <div class="col-md-4 col-xl-2">
               <button class="btn btn-warning btn-sm w-100" type="submit" :disabled="!mandatesState.eligibleTeachers.length || !departmentHeadOptions.departments.length">
                 Nommer / Passer le mandat
               </button>
@@ -800,14 +870,14 @@ onMounted(async () => {
                   <td>{{ m.prenoms }} {{ m.nom }} ({{ m.login }})</td>
                   <td>{{ m.date_debut }} → {{ m.date_fin ?? 'En cours' }}</td>
                   <td>{{ m.reference_nomination ?? '—' }}</td>
-                  <td>{{ m.statut }}</td>
+                  <td><StatusBadge :status="m.statut" /></td>
                 </tr>
               </tbody>
             </table>
           </div>
         </section>
       </div>
-      <div v-show="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
+      <div v-show="adminSection === 'all' || (adminSection === 'accounts' && (accountFocus === 'all' || accountFocus === 'teachers'))" class="col-12">
         <form class="sky-panel" @submit.prevent="createTeacherAccount">
           <h2 class="h5">Créer un compte enseignant</h2>
           <p class="small text-muted">Chaque compte est lié à une fiche enseignant et reçoit uniquement l’accès enseignant. Un chef de département conserve un seul compte avec ses deux rôles.</p>
@@ -844,10 +914,10 @@ onMounted(async () => {
           </div>
         </form>
       </div>
-      <div v-show="adminSection === 'all' || adminSection === 'accounts'" class="col-12">
+      <div v-show="adminSection === 'all' || (adminSection === 'accounts' && (accountFocus === 'all' || accountFocus === 'mandates'))" class="col-12">
         <form class="sky-panel" @submit.prevent="createDepartmentHeadAccount">
           <h2 class="h5">Créer un compte de chef de département</h2>
-          <p class="small text-muted">Le compte est lié à un enseignant et à une nomination datée; son accès est limité au département choisi. Le mot de passe est stocké sous forme hachée.</p>
+          <p class="small text-muted">Le compte est lié à un enseignant et à une nomination datée; son accès est limité au département choisi. Le mot de passe est enregistré de manière sécurisée et chiffrée.</p>
           <p v-if="!departmentHeadOptions.teachers.length" class="alert alert-light py-2" role="status">Aucun enseignant actif sans compte n’est disponible.</p>
           <p v-if="!departmentHeadOptions.departments.length" class="alert alert-light py-2" role="status">Aucun département actif n’est disponible.</p>
           <p v-if="departmentHeadMessage" class="alert alert-info py-2" role="status">{{ departmentHeadMessage }}</p>
@@ -882,11 +952,11 @@ onMounted(async () => {
               <label class="form-label">Mot de passe initial</label>
               <input v-model="departmentHeadAccount.initialPassword" class="form-control" type="password" autocomplete="new-password" minlength="12" maxlength="72" required />
             </div>
-            <div class="col-md-2">
+            <div class="col-md-3">
               <label class="form-label">Début de fonction</label>
               <input v-model="departmentHeadAccount.validFrom" class="form-control" type="date" required />
             </div>
-            <div class="col-md-2">
+            <div class="col-md-3">
               <label class="form-label">Fin de fonction (facultative)</label>
               <input v-model="departmentHeadAccount.validUntil" class="form-control" type="date" />
             </div>
@@ -894,7 +964,7 @@ onMounted(async () => {
               <label class="form-label">Référence de nomination</label>
               <input v-model="departmentHeadAccount.appointmentReference" class="form-control" maxlength="100" required />
             </div>
-            <div class="col-md-2">
+            <div class="col-md-3">
               <button class="btn btn-primary w-100" type="submit" :disabled="!departmentHeadOptions.teachers.length || !departmentHeadOptions.departments.length">
                 Créer le compte
               </button>
@@ -915,7 +985,7 @@ onMounted(async () => {
       <div v-show="adminSection === 'all' || adminSection === 'referentiel'" class="col-md-9">
         <div class="sky-panel">
           <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-            <h2 class="h5 mb-0">{{ selected.replace(/_/g, ' ') }}</h2>
+            <h2 class="h5 mb-0">{{ formatColumnLabel(selected) }}</h2>
             <div class="d-flex gap-2">
               <input v-model="search" class="form-control form-control-sm" style="width: 200px" placeholder="Rechercher" />
               <button class="btn btn-sm btn-outline-secondary" type="button" @click="load">Actualiser</button>
@@ -926,7 +996,7 @@ onMounted(async () => {
             <table class="sky-table table table-sm">
               <thead>
                 <tr>
-                  <th v-for="column in columns" :key="column.name">{{ column.name }}</th>
+                  <th v-for="column in columns" :key="column.name">{{ formatColumnLabel(column.name) }}</th>
                   <th v-if="!selectedResourceIsReadOnly">Action</th>
                 </tr>
               </thead>
@@ -949,7 +1019,7 @@ onMounted(async () => {
             <h2 class="h5">{{ editingId ? 'Modifier l’enregistrement' : 'Nouvel enregistrement' }}</h2>
             <div class="row g-2 mb-3">
               <div v-for="column in editableColumns" :key="column.name" class="col-md-4">
-                <label class="form-label small">{{ column.name }}</label>
+                <label class="form-label small">{{ formatColumnLabel(column.name) }}</label>
                 <input
                   v-model="form[column.name]"
                   class="form-control form-control-sm"

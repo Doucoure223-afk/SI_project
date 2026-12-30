@@ -8,6 +8,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -65,7 +66,8 @@ public class AdministrationController {
 
   @PostMapping("/{resource}")
   @ResponseStatus(HttpStatus.CREATED)
-  public Map<String, Object> create(@PathVariable String resource, @RequestBody Map<String, Object> values) {
+  public Map<String, Object> create(
+      @PathVariable String resource, @RequestBody Map<String, Object> values, Authentication authentication) {
     verify(resource);
     verifyWritable(resource);
     var safe = safeValues(resource, values, true);
@@ -73,11 +75,16 @@ public class AdministrationController {
     var columns = String.join(", ", safe.keySet());
     var placeholders = String.join(", ", safe.keySet().stream().map(key -> "?").toList());
     jdbc.update("insert into " + resource + " (" + columns + ") values (" + placeholders + ")", safe.values().toArray());
+    audit(authentication, "ADMIN_REFERENTIEL_CREATE", resource, null, "Création dans " + resource);
     return Map.of("status", "created");
   }
 
   @PutMapping("/{resource}/{id}")
-  public Map<String, Object> update(@PathVariable String resource, @PathVariable UUID id, @RequestBody Map<String, Object> values) {
+  public Map<String, Object> update(
+      @PathVariable String resource,
+      @PathVariable UUID id,
+      @RequestBody Map<String, Object> values,
+      Authentication authentication) {
     verify(resource);
     verifyWritable(resource);
     var safe = safeValues(resource, values, false);
@@ -85,15 +92,30 @@ public class AdministrationController {
     var assignments = String.join(", ", safe.keySet().stream().map(key -> key + " = ?").toList());
     var args = new java.util.ArrayList<>(safe.values()); args.add(id);
     if (jdbc.update("update " + resource + " set " + assignments + " where id = ?", args.toArray()) == 0) throw notFound(resource, id);
+    audit(authentication, "ADMIN_REFERENTIEL_UPDATE", resource, id, "Mise à jour dans " + resource);
     return Map.of("status", "updated");
   }
 
   @DeleteMapping("/{resource}/{id}")
   @ResponseStatus(HttpStatus.NO_CONTENT)
-  public void delete(@PathVariable String resource, @PathVariable UUID id) {
+  public void delete(@PathVariable String resource, @PathVariable UUID id, Authentication authentication) {
     verify(resource);
     verifyWritable(resource);
     if (jdbc.update("delete from " + resource + " where id = ?", id) == 0) throw notFound(resource, id);
+    audit(authentication, "ADMIN_REFERENTIEL_DELETE", resource, id, "Suppression dans " + resource);
+  }
+
+  private void audit(Authentication authentication, String action, String resource, UUID objectId, String motif) {
+    if (authentication == null) return;
+    UUID actorId = jdbc.query(
+        "select id from utilisateur where login = ?",
+        rs -> rs.next() ? (UUID) rs.getObject(1) : null,
+        authentication.getName());
+    if (actorId != null) {
+      jdbc.update(
+          "insert into journal_audit (utilisateur_id, action, objet_type, objet_id, motif) values (?, ?, ?, ?, ?)",
+          actorId, action, resource, objectId, motif);
+    }
   }
 
   private Map<String, Object> safeValues(String resource, Map<String, Object> input, boolean insert) {

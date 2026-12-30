@@ -124,7 +124,7 @@ describe('TeacherView', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    await wrapper.findAll('a').find((a) => a.text().includes('Notes et soumissions'))!.trigger('click')
+    await wrapper.findAll('a').find((a) => a.text().includes('Saisie & import de notes'))!.trigger('click')
     await flushPromises()
     await wrapper.get('#teacher-evaluation').setValue('eval-1')
     await wrapper.get('#teacher-evaluation').trigger('change')

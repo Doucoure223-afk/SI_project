@@ -240,7 +240,7 @@ public class TeacherGradeReviewController {
         "select id from utilisateur where login = ?", UUID.class, authentication.getName());
     int updated = jdbc.update("""
         update autorisation_correction_enseignant ac
-        set date_fermeture = now()
+        set date_fermeture = greatest(now(), ac.date_debut)
         from evaluation ev
         join affectation_enseignement ae on ae.id = ev.affectation_id
         join ue_element ue on ue.id = ae.ue_element_id

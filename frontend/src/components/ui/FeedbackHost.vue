@@ -5,11 +5,15 @@ import {
   dismissToast,
   feedbackState,
   resolveConfirmation,
+  resolveInput,
   setFeedbackHostMounted,
   type FeedbackKind,
 } from '../../utils/feedback'
 
 const confirmButtonRef = ref<HTMLButtonElement | null>(null)
+const promptInputRef = ref<HTMLTextAreaElement | null>(null)
+const promptValue = ref('')
+const promptError = ref('')
 const errorCloseButtonRef = ref<HTMLButtonElement | null>(null)
 let lastFocusedElement: HTMLElement | null = null
 
@@ -48,10 +52,39 @@ watch(
   },
 )
 
+watch(
+  () => feedbackState.prompt?.open,
+  async (open) => {
+    if (open) {
+      promptValue.value = ''
+      promptError.value = ''
+      lastFocusedElement = document.activeElement as HTMLElement | null
+      await nextTick()
+      promptInputRef.value?.focus()
+    } else if (lastFocusedElement && typeof lastFocusedElement.focus === 'function') {
+      lastFocusedElement.focus()
+      lastFocusedElement = null
+    }
+  },
+)
+
+function submitPrompt() {
+  if (feedbackState.prompt?.required && !promptValue.value.trim()) {
+    promptError.value = 'Ce champ est obligatoire.'
+    promptInputRef.value?.focus()
+    return
+  }
+  resolveInput(promptValue.value)
+}
+
 function handleKeydown(event: KeyboardEvent) {
   if (event.key !== 'Escape') return
   if (feedbackState.errorDetail) {
     closeErrorDetail()
+    return
+  }
+  if (feedbackState.prompt?.open) {
+    resolveInput(null)
     return
   }
   if (feedbackState.confirm?.open) {
@@ -149,6 +182,65 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
+    </div>
+
+    <div
+      v-if="feedbackState.prompt?.open"
+      class="eni-modal-backdrop"
+      role="presentation"
+      @click.self="resolveInput(null)"
+    >
+      <form
+        class="eni-modal-dialog card shadow"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="eni-prompt-title"
+        aria-describedby="eni-prompt-message"
+        @submit.prevent="submitPrompt"
+      >
+        <div class="card-header d-flex justify-content-between align-items-center">
+          <h2 id="eni-prompt-title" class="h6 mb-0">{{ feedbackState.prompt.title }}</h2>
+          <button
+            type="button"
+            class="btn-close"
+            aria-label="Fermer"
+            @click="resolveInput(null)"
+          />
+        </div>
+        <div class="card-body">
+          <p id="eni-prompt-message" class="small text-muted mb-2">{{ feedbackState.prompt.message }}</p>
+          <label class="form-label small fw-semibold" for="eni-prompt-input">
+            {{ feedbackState.prompt.label }}
+            <span v-if="feedbackState.prompt.required" class="text-danger">*</span>
+          </label>
+          <textarea
+            id="eni-prompt-input"
+            ref="promptInputRef"
+            v-model="promptValue"
+            class="form-control form-control-sm"
+            rows="3"
+            :placeholder="feedbackState.prompt.placeholder"
+            @input="promptError = ''"
+          />
+          <p v-if="promptError" class="text-danger small mt-1 mb-0" role="alert">{{ promptError }}</p>
+        </div>
+        <div class="card-footer d-flex justify-content-end gap-2">
+          <button
+            type="button"
+            class="btn btn-outline-secondary btn-sm"
+            @click="resolveInput(null)"
+          >
+            {{ feedbackState.prompt.cancelLabel }}
+          </button>
+          <button
+            type="submit"
+            class="btn btn-sm"
+            :class="feedbackState.prompt.tone === 'danger' ? 'btn-danger' : feedbackState.prompt.tone === 'warning' ? 'btn-warning' : 'btn-primary'"
+          >
+            {{ feedbackState.prompt.confirmLabel }}
+          </button>
+        </div>
+      </form>
     </div>
 
     <div
