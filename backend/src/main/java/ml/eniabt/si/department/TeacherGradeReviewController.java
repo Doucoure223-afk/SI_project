@@ -141,7 +141,7 @@ public class TeacherGradeReviewController {
         join programme_ue pu on pu.id = ue.programme_ue_id
         join programme_pedagogique p on p.id = pu.programme_id
         join filiere f on f.id = p.filiere_id
-        where f.departement_id = ?
+        where f.departement_id = ? and ac.archive_le is null
         order by ac.date_debut desc
         """, departmentId);
   }
@@ -256,6 +256,74 @@ public class TeacherGradeReviewController {
         values (?, 'TEACHER_CORRECTION_ACCESS_CLOSED', 'autorisation_correction_enseignant', ?, 'Fermeture immédiate par le chef de département')
         """, actorId, authorizationId);
     return Map.of("id", authorizationId, "status", "FERMEE");
+  }
+
+  @PutMapping("/autorisations/{authorizationId}/archivage")
+  @Transactional
+  public Map<String, Object> archiveAuthorization(
+      @PathVariable UUID departmentId,
+      @PathVariable UUID authorizationId,
+      Authentication authentication) {
+    accessGuard.verify(departmentId, authentication);
+    var rows = jdbc.queryForList("""
+        select ac.id, ac.date_fermeture, ac.date_expiration, ac.archive_le
+        from autorisation_correction_enseignant ac
+        join evaluation ev on ev.id = ac.evaluation_id
+        join affectation_enseignement ae on ae.id = ev.affectation_id
+        join ue_element ue on ue.id = ae.ue_element_id
+        join programme_ue pu on pu.id = ue.programme_ue_id
+        join programme_pedagogique p on p.id = pu.programme_id
+        join filiere f on f.id = p.filiere_id
+        where ac.id = ? and f.departement_id = ?
+        """, authorizationId, departmentId);
+    if (rows.isEmpty() || rows.getFirst().get("archive_le") != null) {
+      throw notFound("Autorisation introuvable ou déjà archivée.");
+    }
+    var row = rows.getFirst();
+    boolean closedOrExpired = row.get("date_fermeture") != null
+        || !Instant.now().isBefore(((Timestamp) row.get("date_expiration")).toInstant());
+    if (!closedOrExpired) {
+      throw conflict("Fermez d’abord une autorisation active ou planifiée avant de l’archiver.");
+    }
+    UUID actorId = jdbc.queryForObject(
+        "select id from utilisateur where login = ?", UUID.class, authentication.getName());
+    jdbc.update(
+        "update autorisation_correction_enseignant set archive_le = now(), archive_par_id = ? where id = ?",
+        actorId, authorizationId);
+    jdbc.update("""
+        insert into journal_audit (utilisateur_id, action, objet_type, objet_id, motif)
+        values (?, 'TEACHER_CORRECTION_ACCESS_ARCHIVED', 'autorisation_correction_enseignant', ?, 'Autorisation archivée')
+        """, actorId, authorizationId);
+    return Map.of("id", authorizationId, "archived", true);
+  }
+
+  @PutMapping("/autorisations/{authorizationId}/restauration")
+  @Transactional
+  public Map<String, Object> restoreAuthorization(
+      @PathVariable UUID departmentId,
+      @PathVariable UUID authorizationId,
+      Authentication authentication) {
+    accessGuard.verify(departmentId, authentication);
+    UUID actorId = jdbc.queryForObject(
+        "select id from utilisateur where login = ?", UUID.class, authentication.getName());
+    int updated = jdbc.update("""
+        update autorisation_correction_enseignant ac
+        set archive_le = null, archive_par_id = null
+        from evaluation ev
+        join affectation_enseignement ae on ae.id = ev.affectation_id
+        join ue_element ue on ue.id = ae.ue_element_id
+        join programme_ue pu on pu.id = ue.programme_ue_id
+        join programme_pedagogique p on p.id = pu.programme_id
+        join filiere f on f.id = p.filiere_id
+        where ac.id = ? and ev.id = ac.evaluation_id
+          and f.departement_id = ? and ac.archive_le is not null
+        """, authorizationId, departmentId);
+    if (updated != 1) throw notFound("Autorisation archivée introuvable dans ce périmètre.");
+    jdbc.update("""
+        insert into journal_audit (utilisateur_id, action, objet_type, objet_id, motif)
+        values (?, 'TEACHER_CORRECTION_ACCESS_RESTORED', 'autorisation_correction_enseignant', ?, 'Autorisation restaurée depuis les archives')
+        """, actorId, authorizationId);
+    return Map.of("id", authorizationId, "archived", false);
   }
 
   private ResponseStatusException badRequest(String message) {

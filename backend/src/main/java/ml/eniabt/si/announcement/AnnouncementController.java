@@ -37,7 +37,7 @@ public class AnnouncementController {
         select a.id, a.departement_id, d.libelle as departement, a.titre, a.contenu,
                a.statut, a.date_creation, a.date_publication, a.date_debut, a.date_fin
         from annonce a left join departement d on d.id = a.departement_id
-        where a.departement_id is null
+        where a.departement_id is null and a.archive_le is null
         order by a.date_creation desc
         """);
   }
@@ -69,6 +69,22 @@ public class AnnouncementController {
     return close(null, announcementId, authentication);
   }
 
+  @PutMapping("/admin/annonces/{announcementId}/archivage")
+  @Transactional
+  public Map<String, Object> archiveInstitutionAnnouncement(
+      @PathVariable UUID announcementId, Authentication authentication) {
+    requireAdministrator(authentication);
+    return archive(null, announcementId, authentication);
+  }
+
+  @PutMapping("/admin/annonces/{announcementId}/restauration")
+  @Transactional
+  public Map<String, Object> restoreInstitutionAnnouncement(
+      @PathVariable UUID announcementId, Authentication authentication) {
+    requireAdministrator(authentication);
+    return restore(null, announcementId, authentication);
+  }
+
   @GetMapping("/departements/{departmentId}/annonces")
   public List<Map<String, Object>> departmentAnnouncements(
       @PathVariable UUID departmentId, Authentication authentication) {
@@ -77,7 +93,7 @@ public class AnnouncementController {
         select a.id, a.departement_id, d.libelle as departement, a.titre, a.contenu,
                a.statut, a.date_creation, a.date_publication, a.date_debut, a.date_fin
         from annonce a join departement d on d.id = a.departement_id
-        where a.departement_id = ? order by a.date_creation desc
+        where a.departement_id = ? and a.archive_le is null order by a.date_creation desc
         """, departmentId);
   }
 
@@ -111,6 +127,26 @@ public class AnnouncementController {
       Authentication authentication) {
     departmentAccess.verify(departmentId, authentication);
     return close(departmentId, announcementId, authentication);
+  }
+
+  @PutMapping("/departements/{departmentId}/annonces/{announcementId}/archivage")
+  @Transactional
+  public Map<String, Object> archiveDepartmentAnnouncement(
+      @PathVariable UUID departmentId,
+      @PathVariable UUID announcementId,
+      Authentication authentication) {
+    departmentAccess.verify(departmentId, authentication);
+    return archive(departmentId, announcementId, authentication);
+  }
+
+  @PutMapping("/departements/{departmentId}/annonces/{announcementId}/restauration")
+  @Transactional
+  public Map<String, Object> restoreDepartmentAnnouncement(
+      @PathVariable UUID departmentId,
+      @PathVariable UUID announcementId,
+      Authentication authentication) {
+    departmentAccess.verify(departmentId, authentication);
+    return restore(departmentId, announcementId, authentication);
   }
 
   private Map<String, Object> create(
@@ -200,6 +236,35 @@ public class AnnouncementController {
     jdbc.update("update annonce set statut = 'CLOTUREE' where id = ?", announcementId);
     audit(authentication, "ANNOUNCEMENT_CLOSED", announcementId, "Annonce clôturée");
     return Map.of("id", announcementId, "status", "CLOTUREE");
+  }
+
+  private Map<String, Object> archive(
+      UUID departmentId, UUID announcementId, Authentication authentication) {
+    String currentStatus = jdbc.query("""
+        select statut from annonce
+        where id = ? and departement_id is not distinct from ? and archive_le is null
+        for update
+        """, rs -> rs.next() ? rs.getString("statut") : null, announcementId, departmentId);
+    if (currentStatus == null) throw notFound("Annonce introuvable ou déjà archivée.");
+    if ("PUBLIEE".equals(currentStatus)) {
+      throw conflict("Clôturez d’abord l’annonce publiée avant de l’archiver.");
+    }
+    jdbc.update(
+        "update annonce set archive_le = now(), archive_par_id = ? where id = ?",
+        userId(authentication), announcementId);
+    audit(authentication, "ANNOUNCEMENT_ARCHIVED", announcementId, "Annonce archivée");
+    return Map.of("id", announcementId, "archived", true);
+  }
+
+  private Map<String, Object> restore(
+      UUID departmentId, UUID announcementId, Authentication authentication) {
+    int updated = jdbc.update("""
+        update annonce set archive_le = null, archive_par_id = null
+        where id = ? and departement_id is not distinct from ? and archive_le is not null
+        """, announcementId, departmentId);
+    if (updated != 1) throw notFound("Annonce archivée introuvable dans ce périmètre.");
+    audit(authentication, "ANNOUNCEMENT_RESTORED", announcementId, "Annonce restaurée depuis les archives");
+    return Map.of("id", announcementId, "archived", false);
   }
 
   private void requireAdministrator(Authentication authentication) {

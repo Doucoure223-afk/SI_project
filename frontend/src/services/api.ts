@@ -625,6 +625,30 @@ export type DepartmentRequest = {
   nom: string
   prenoms: string
 }
+export type DepartmentReportCourseProgress = {
+  code_ec: string
+  course_title: string
+  teacher_name: string
+  filiere_code: string
+  semester_label: string | null
+  evaluations_count: number
+  expected_grades: number
+  entered_grades: number
+  validated_grades: number
+  completion_rate: number
+}
+export type DepartmentReportDeliberation = {
+  id: string
+  academic_year: string
+  semester_label: string
+  session_type: string
+  status: string
+  date_deliberation: string
+  total_students: number
+  validated_students: number
+  retake_students: number
+  success_rate: number
+}
 export type DepartmentReport = {
   generatedAt: string
   department: { id: string; code: string; label: string }
@@ -635,6 +659,17 @@ export type DepartmentReport = {
   plannedSessions: number
   openRequests: number
   gradeSubmissionsPending: number
+  filterOptions?: {
+    academicYears: { id: string; label: string }[]
+    semesters: { id: string; code: string; label: string }[]
+    filieres: { id: string; code: string; label: string }[]
+  }
+  courseProgress?: DepartmentReportCourseProgress[]
+  gradeCompletionRate?: number
+  deliberationsSummary?: DepartmentReportDeliberation[]
+  deliberationSuccessRate?: number
+  requestsSummary?: { total: number; open: number; resolved: number; resolutionRate: number }
+  appealsSummary?: { total: number; pending: number; accepted: number; rejected: number }
 }
 export type DepartmentSemester = {
   id: string
@@ -1015,7 +1050,63 @@ export const departmentWorkflowApi = {
   },
   downloadRequestAttachment: (id: string, requestId: string, attachmentId: string, fileName: string) =>
     downloadRequestAttachment(`/departements/${id}/demandes/${requestId}/pieces/${attachmentId}`, fileName),
-  report: (id: string) => request<DepartmentReport>(`/departements/${id}/rapports`),
+  archiveRequest: (id: string, requestId: string) =>
+    request<{ id: string; archived: boolean }>(`/departements/${id}/demandes/${requestId}/archivage`, { method: 'PUT' }),
+  restoreRequest: (id: string, requestId: string) =>
+    request<{ id: string; archived: boolean }>(`/departements/${id}/demandes/${requestId}/restauration`, { method: 'PUT' }),
+  archiveCampaign: (id: string, campaignId: string) =>
+    request<{ id: string; archived: boolean }>(`/departements/${id}/campagnes/${campaignId}/archivage`, { method: 'PUT' }),
+  restoreCampaign: (id: string, campaignId: string) =>
+    request<{ id: string; archived: boolean }>(`/departements/${id}/campagnes/${campaignId}/restauration`, { method: 'PUT' }),
+  archiveAuthorization: (id: string, authorizationId: string) =>
+    request<{ id: string; archived: boolean }>(`/departements/${id}/enseignant/autorisations/${authorizationId}/archivage`, { method: 'PUT' }),
+  restoreAuthorization: (id: string, authorizationId: string) =>
+    request<{ id: string; archived: boolean }>(`/departements/${id}/enseignant/autorisations/${authorizationId}/restauration`, { method: 'PUT' }),
+  archiveSubmission: (id: string, importId: string) =>
+    request<{ id: string; archived: boolean }>(`/departements/${id}/soumissions/${importId}/archivage`, { method: 'PUT' }),
+  restoreSubmission: (id: string, importId: string) =>
+    request<{ id: string; archived: boolean }>(`/departements/${id}/soumissions/${importId}/restauration`, { method: 'PUT' }),
+  archiveAnnouncement: (id: string, announcementId: string) =>
+    request<{ id: string; archived: boolean }>(`/departements/${id}/annonces/${announcementId}/archivage`, { method: 'PUT' }),
+  restoreAnnouncement: (id: string, announcementId: string) =>
+    request<{ id: string; archived: boolean }>(`/departements/${id}/annonces/${announcementId}/restauration`, { method: 'PUT' }),
+  archives: (id: string, params?: { type?: ArchiveType; periode?: ArchivePeriod; dateCible?: 'ARCHIVAGE' | 'ACTION'; dateDebut?: string; dateFin?: string; q?: string }) => {
+    const query = new URLSearchParams()
+    if (params?.type) query.set('type', params.type)
+    if (params?.periode) query.set('periode', params.periode)
+    if (params?.dateCible) query.set('dateCible', params.dateCible)
+    if (params?.dateDebut) query.set('dateDebut', params.dateDebut)
+    if (params?.dateFin) query.set('dateFin', params.dateFin)
+    if (params?.q?.trim()) query.set('q', params.q.trim())
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return request<DepartmentArchivesResponse>(`/departements/${id}/archives${suffix}`)
+  },
+  report: (id: string, params?: { academicYearId?: string; semesterId?: string; filiereId?: string }) => {
+    const query = new URLSearchParams()
+    if (params?.academicYearId) query.set('academicYearId', params.academicYearId)
+    if (params?.semesterId) query.set('semesterId', params.semesterId)
+    if (params?.filiereId) query.set('filiereId', params.filiereId)
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return request<DepartmentReport>(`/departements/${id}/rapports${suffix}`)
+  },
+}
+
+export type ArchiveType = 'TOUS' | 'ANNONCE' | 'AUTORISATION' | 'CAMPAGNE' | 'IMPORT' | 'DEMANDE'
+export type ArchivePeriod = 'TOUTES' | 'JOUR' | 'SEMAINE' | 'MOIS' | 'ANNEE' | 'PERSONNALISEE'
+export type DepartmentArchiveItem = {
+  id: string
+  type: Exclude<ArchiveType, 'TOUS'>
+  type_label: string
+  title: string
+  subtitle: string
+  status: string
+  created_at: string
+  archived_at: string
+  archived_by: string
+}
+export type DepartmentArchivesResponse = {
+  items: DepartmentArchiveItem[]
+  countsByType: Record<ArchiveType, number>
 }
 
 export type Resource = { name: string; label: string }

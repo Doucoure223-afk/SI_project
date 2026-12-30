@@ -6,6 +6,10 @@ import {
   departmentWorkflowApi,
   departmentAnnouncementApi,
   type AppealAssessment,
+  type ArchivePeriod,
+  type ArchiveType,
+  type DepartmentArchiveItem,
+  type DepartmentArchivesResponse,
   type DepartmentEvaluation,
   type DepartmentGradeEntry,
   type DepartmentProclamation,
@@ -41,6 +45,7 @@ type ModuleKey =
   | 'announcements'
   | 'requests'
   | 'reports'
+  | 'archives'
 
 const props = defineProps<{ departmentId: string; activeModule: ModuleKey | null }>()
 const emit = defineEmits<{
@@ -60,6 +65,7 @@ const modules: { key: ModuleKey; title: string }[] = [
   { key: 'announcements', title: 'Annonces départementales' },
   { key: 'requests', title: 'Demandes départementales' },
   { key: 'reports', title: 'Rapports' },
+  { key: 'archives', title: 'Archives' },
 ]
 
 const activeModule = computed({
@@ -208,6 +214,33 @@ const requestMessageType = ref<'MESSAGE' | 'DEMANDE_COMPLEMENT'>('MESSAGE')
 const requestFile = ref<File | null>(null)
 const requestFileComment = ref('')
 const report = ref<DepartmentReport | null>(null)
+const loadingReport = ref(false)
+const reportFilters = reactive<{ academicYearId: string; semesterId: string; filiereId: string }>({
+  academicYearId: '',
+  semesterId: '',
+  filiereId: '',
+})
+const reportSectionTab = ref<'notes' | 'deliberations' | 'demandes'>('notes')
+const archivesData = ref<DepartmentArchivesResponse>({
+  items: [],
+  countsByType: { TOUS: 0, ANNONCE: 0, AUTORISATION: 0, CAMPAGNE: 0, IMPORT: 0, DEMANDE: 0 },
+})
+const loadingArchives = ref(false)
+const archiveFilters = reactive<{
+  type: ArchiveType
+  periode: ArchivePeriod
+  dateCible: 'ARCHIVAGE' | 'ACTION'
+  dateDebut: string
+  dateFin: string
+  q: string
+}>({
+  type: 'TOUS',
+  periode: 'TOUTES',
+  dateCible: 'ACTION',
+  dateDebut: '',
+  dateFin: '',
+  q: '',
+})
 const semesters = ref<DepartmentSemester[]>([])
 const selectedSemesterId = ref('')
 const curriculum = ref<CurriculumModule[]>([])
@@ -923,6 +956,56 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('keydown', onKeydown)
 })
+async function loadReport() {
+  if (!props.departmentId || typeof departmentWorkflowApi.report !== 'function') return
+  loadingReport.value = true
+  try {
+    report.value = await departmentWorkflowApi.report(props.departmentId, {
+      academicYearId: reportFilters.academicYearId || undefined,
+      semesterId: reportFilters.semesterId || undefined,
+      filiereId: reportFilters.filiereId || undefined,
+    })
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Chargement du rapport impossible.'
+  } finally {
+    loadingReport.value = false
+  }
+}
+
+function exportReportCsv() {
+  if (!report.value) return
+  const lines: string[] = [
+    '\uFEFF#ENI_ABT_RAPPORT_DEPARTEMENT',
+    `#departement=${report.value.department.code};genere_le=${report.value.generatedAt}`,
+    'section;element;detail;indicateur_1;indicateur_2;taux_pourcent',
+  ]
+  for (const row of report.value.courseProgress ?? []) {
+    lines.push(
+      `AVANCEMENT_NOTES;"${row.code_ec} - ${row.course_title.replace(/"/g, '""')}";"${row.teacher_name}";${row.validated_grades};${row.expected_grades};${row.completion_rate}`,
+    )
+  }
+  for (const row of report.value.deliberationsSummary ?? []) {
+    lines.push(
+      `DELIBERATION;"${row.academic_year} ${row.semester_label}";"${row.session_type} (${row.status})";${row.validated_students};${row.total_students};${row.success_rate}`,
+    )
+  }
+  const req = report.value.requestsSummary
+  if (req) {
+    lines.push(`DEMANDES;Demandes étudiantes;Résolues / Total;${req.resolved};${req.total};${req.resolutionRate}`)
+  }
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `rapport-${report.value.department.code}.csv`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+function printReport() {
+  window.print()
+}
+
 async function loadDepartmentGrades() {
   if (!props.departmentId || typeof departmentWorkflowApi.grades !== 'function') return
   loadingGrades.value = true
@@ -935,6 +1018,62 @@ async function loadDepartmentGrades() {
   }
 }
 
+async function loadArchives() {
+  if (!props.departmentId || typeof departmentWorkflowApi.archives !== 'function') return
+  loadingArchives.value = true
+  try {
+    archivesData.value = await departmentWorkflowApi.archives(props.departmentId, {
+      type: archiveFilters.type,
+      periode: archiveFilters.periode,
+      dateCible: archiveFilters.dateCible,
+      dateDebut: archiveFilters.periode === 'PERSONNALISEE' ? archiveFilters.dateDebut : undefined,
+      dateFin: archiveFilters.periode === 'PERSONNALISEE' ? archiveFilters.dateFin : undefined,
+      q: archiveFilters.q,
+    })
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Chargement des archives impossible.'
+  } finally {
+    loadingArchives.value = false
+  }
+}
+
+async function archiveElement(kind: Exclude<ArchiveType, 'TOUS'>, id: string, label: string) {
+  const confirmed = await askConfirmation({
+    title: 'Archiver cet élément',
+    message: `« ${label} » sera retiré des listes actives et conservé dans les Archives du département.`,
+    confirmLabel: 'Archiver',
+    cancelLabel: 'Annuler',
+    tone: 'warning',
+  })
+  if (!confirmed) return
+  void perform(async () => {
+    if (kind === 'CAMPAGNE') await departmentWorkflowApi.archiveCampaign(props.departmentId, id)
+    else if (kind === 'AUTORISATION') await departmentWorkflowApi.archiveAuthorization(props.departmentId, id)
+    else if (kind === 'IMPORT') await departmentWorkflowApi.archiveSubmission(props.departmentId, id)
+    else if (kind === 'ANNONCE') await departmentWorkflowApi.archiveAnnouncement(props.departmentId, id)
+    else if (kind === 'DEMANDE') await departmentWorkflowApi.archiveRequest(props.departmentId, id)
+    if (activeModule.value === 'archives') await loadArchives()
+  }, 'Élément déplacé vers les Archives.')
+}
+
+async function restoreArchivedItem(item: DepartmentArchiveItem) {
+  const confirmed = await askConfirmation({
+    title: 'Restaurer depuis les archives',
+    message: `Réafficher « ${item.title} » dans les listes actives ?`,
+    confirmLabel: 'Restaurer',
+    cancelLabel: 'Annuler',
+  })
+  if (!confirmed) return
+  void perform(async () => {
+    if (item.type === 'CAMPAGNE') await departmentWorkflowApi.restoreCampaign(props.departmentId, item.id)
+    else if (item.type === 'AUTORISATION') await departmentWorkflowApi.restoreAuthorization(props.departmentId, item.id)
+    else if (item.type === 'IMPORT') await departmentWorkflowApi.restoreSubmission(props.departmentId, item.id)
+    else if (item.type === 'ANNONCE') await departmentWorkflowApi.restoreAnnouncement(props.departmentId, item.id)
+    else if (item.type === 'DEMANDE') await departmentWorkflowApi.restoreRequest(props.departmentId, item.id)
+    await loadArchives()
+  }, 'Élément restauré dans les listes actives.')
+}
+
 watch(() => props.departmentId, loadWorkflows)
 watch(() => props.activeModule, (nextModule) => {
   error.value = ''
@@ -942,8 +1081,12 @@ watch(() => props.activeModule, (nextModule) => {
   selectedAppeal.value = null
   if (nextModule === 'grades') {
     void loadDepartmentGrades()
+  } else if (nextModule === 'archives') {
+    void loadArchives()
+  } else if (nextModule === 'reports') {
+    void loadReport()
   }
-})
+}, { immediate: true })
 watch(selectedSemesterId, loadCurriculum)
 </script>
 
@@ -1146,6 +1289,14 @@ watch(selectedSemesterId, loadCurriculum)
                           :disabled="saving"
                           @click="toggleCampaignStatus(campaign, 'FERMEE')"
                         >Fermer</button>
+                        <button
+                          v-else-if="campaign.statut === 'FERMEE'"
+                          class="btn btn-sm btn-outline-secondary"
+                          type="button"
+                          :disabled="saving"
+                          title="Déplacer vers les Archives"
+                          @click="archiveElement('CAMPAGNE', campaign.id, campaign.libelle)"
+                        ><i class="fas fa-archive me-1" aria-hidden="true" />Archiver</button>
                       </div>
                     </td>
                   </tr>
@@ -1285,7 +1436,14 @@ watch(selectedSemesterId, loadCurriculum)
                       <button v-if="access.status === 'ACTIVE' || access.status === 'PLANIFIEE'" class="btn btn-sm btn-outline-danger" type="button" :disabled="saving" @click="closeCorrection(access)">
                         Fermer maintenant
                       </button>
-                      <span v-else>—</span>
+                      <button
+                        v-else
+                        class="btn btn-sm btn-outline-secondary"
+                        type="button"
+                        :disabled="saving"
+                        title="Déplacer vers les Archives"
+                        @click="archiveElement('AUTORISATION', access.id, `${access.course_code} · ${access.evaluation}`)"
+                      ><i class="fas fa-archive me-1" aria-hidden="true" />Archiver</button>
                     </td>
                   </tr>
                   <tr v-if="!correctionAuthorizations.length"><td colspan="5" class="text-center text-muted">Aucune autorisation temporaire.</td></tr>
@@ -1435,7 +1593,14 @@ watch(selectedSemesterId, loadCurriculum)
                     :disabled="saving"
                     @click="decideSubmission(submission, 'REJETER')"
                   >Rejeter</button>
-                  <span v-if="!['SOUMISE', 'A_CORRIGER'].includes(submission.statut)" class="small text-muted">Historisée</span>
+                  <button
+                    v-else
+                    class="btn btn-sm btn-outline-secondary"
+                    type="button"
+                    :disabled="saving"
+                    title="Déplacer vers les Archives"
+                    @click="archiveElement('IMPORT', submission.id, `${submission.course_code} · ${submission.evaluation}`)"
+                  ><i class="fas fa-archive me-1" aria-hidden="true" />Archiver</button>
                 </td>
               </tr>
               <tr v-if="!submissions.length"><td colspan="8" class="text-center text-muted">Aucune soumission à examiner.</td></tr>
@@ -2028,9 +2193,17 @@ watch(selectedSemesterId, loadCurriculum)
                   <tr v-for="announcement in announcements" :key="announcement.id">
                     <td>{{ announcement.titre }}<div class="small text-muted">{{ announcement.contenu }}</div></td>
                     <td>{{ announcement.statut }}</td><td>{{ formatDateTime(announcement.date_creation) }}</td>
-                    <td class="d-flex gap-1">
+                    <td class="d-flex flex-wrap gap-1">
                       <button v-if="announcement.statut === 'BROUILLON'" class="btn btn-sm btn-outline-primary" type="button" :disabled="saving" @click="publishAnnouncement(announcement)">Publier</button>
                       <button v-else-if="announcement.statut === 'PUBLIEE'" class="btn btn-sm btn-outline-secondary" type="button" :disabled="saving" @click="closeAnnouncement(announcement)">Clôturer</button>
+                      <button
+                        v-if="announcement.statut === 'CLOTUREE' || announcement.statut === 'BROUILLON'"
+                        class="btn btn-sm btn-outline-secondary"
+                        type="button"
+                        :disabled="saving"
+                        title="Déplacer vers les Archives"
+                        @click="archiveElement('ANNONCE', announcement.id, announcement.titre)"
+                      ><i class="fas fa-archive me-1" aria-hidden="true" />Archiver</button>
                     </td>
                   </tr>
                   <tr v-if="!announcements.length"><td colspan="4" class="text-center text-muted">Aucune annonce créée.</td></tr>
@@ -2058,7 +2231,17 @@ watch(selectedSemesterId, loadCurriculum)
                   </select>
                   <button class="btn btn-sm btn-outline-primary" type="button" :disabled="saving || requestStatuses[request.id] === request.statut_courant" @click="updateRequest(request)">Appliquer</button>
                 </td>
-                <td><button class="btn btn-sm btn-outline-primary" type="button" @click="openRequestThread(request)">Ouvrir</button></td>
+                <td class="d-flex flex-wrap gap-1">
+                  <button class="btn btn-sm btn-outline-primary" type="button" @click="openRequestThread(request)">Ouvrir</button>
+                  <button
+                    v-if="['CLOTUREE', 'ACCEPTEE', 'REFUSEE'].includes(request.statut_courant)"
+                    class="btn btn-sm btn-outline-secondary"
+                    type="button"
+                    :disabled="saving"
+                    title="Déplacer vers les Archives"
+                    @click="archiveElement('DEMANDE', request.id, `${request.reference_unique} · ${request.objet}`)"
+                  ><i class="fas fa-archive" aria-hidden="true" /></button>
+                </td>
               </tr>
               <tr v-if="!requests.length"><td colspan="7" class="text-center text-muted">Aucune demande rattachée à ce département.</td></tr>
             </tbody>
@@ -2119,19 +2302,343 @@ watch(selectedSemesterId, loadCurriculum)
       </template>
 
       <template v-else-if="activeModule === 'reports'">
-        <p class="small text-muted">Généré le {{ report ? formatDateTime(report.generatedAt) : '—' }} · Indicateurs calculés à partir des données actuellement enregistrées.</p>
-        <div v-if="report" class="row g-3">
-          <div v-for="item in [
-            { label: 'Étudiants concernés', value: report.students },
-            { label: 'Inscriptions validées', value: report.validatedEnrollments },
-            { label: 'Enseignants actifs', value: report.activeTeachers },
-            { label: 'Programmes actifs', value: report.activePrograms },
-            { label: 'Séances à venir', value: report.plannedSessions },
-            { label: 'Demandes ouvertes', value: report.openRequests },
-            { label: 'Soumissions à valider', value: report.gradeSubmissionsPending },
-          ]" :key="item.label" class="col-6 col-lg-3">
-            <div class="report-metric"><span>{{ item.label }}</span><strong>{{ item.value.toLocaleString('fr-FR') }}</strong></div>
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 no-print">
+          <p class="small text-muted mb-0">
+            Bilan analytique généré le {{ report ? formatDateTime(report.generatedAt) : '—' }} · {{ report?.department.label ?? '' }}
+          </p>
+          <div class="d-flex flex-wrap gap-2">
+            <button class="btn btn-outline-secondary btn-sm" type="button" :disabled="loadingReport" @click="loadReport">
+              <i class="fas fa-sync-alt me-1" aria-hidden="true" />Actualiser
+            </button>
+            <button class="btn btn-outline-primary btn-sm" type="button" :disabled="!report" @click="exportReportCsv">
+              <i class="fas fa-file-csv me-1" aria-hidden="true" />Exporter CSV
+            </button>
+            <button class="btn btn-primary btn-sm" type="button" :disabled="!report" @click="printReport">
+              <i class="fas fa-print me-1" aria-hidden="true" />Imprimer / PDF
+            </button>
           </div>
+        </div>
+
+        <div class="workflow-form mb-3 no-print">
+          <div class="row g-2 align-items-end">
+            <div class="col-12 col-md-4">
+              <label class="mb-0">Année académique
+                <select v-model="reportFilters.academicYearId" class="form-select form-select-sm" @change="loadReport">
+                  <option value="">Toutes les années</option>
+                  <option v-for="y in report?.filterOptions?.academicYears ?? []" :key="y.id" :value="y.id">{{ y.label }}</option>
+                </select>
+              </label>
+            </div>
+            <div class="col-12 col-md-4">
+              <label class="mb-0">Semestre
+                <select v-model="reportFilters.semesterId" class="form-select form-select-sm" @change="loadReport">
+                  <option value="">Tous les semestres</option>
+                  <option v-for="s in report?.filterOptions?.semesters ?? []" :key="s.id" :value="s.id">{{ s.label }}</option>
+                </select>
+              </label>
+            </div>
+            <div class="col-12 col-md-4">
+              <label class="mb-0">Filière
+                <select v-model="reportFilters.filiereId" class="form-select form-select-sm" @change="loadReport">
+                  <option value="">Toutes les filières</option>
+                  <option v-for="f in report?.filterOptions?.filieres ?? []" :key="f.id" :value="f.id">{{ f.code }} · {{ f.label }}</option>
+                </select>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="report" class="eni-printable-sheet">
+          <div class="eni-kpi-grid mb-3">
+            <article class="eni-kpi-card">
+              <div class="eni-kpi-label">Complétion des notes validées</div>
+              <div class="eni-kpi-value">{{ report.gradeCompletionRate ?? 0 }}<span class="fs-6 fw-normal text-muted"> %</span></div>
+              <div class="progress mt-2" style="height: 6px;">
+                <div class="progress-bar bg-primary" :style="{ width: `${report.gradeCompletionRate ?? 0}%` }" />
+              </div>
+            </article>
+            <article class="eni-kpi-card">
+              <div class="eni-kpi-label">Réussite aux délibérations</div>
+              <div class="eni-kpi-value">{{ report.deliberationSuccessRate ?? 0 }}<span class="fs-6 fw-normal text-muted"> %</span></div>
+              <div class="progress mt-2" style="height: 6px;">
+                <div class="progress-bar bg-success" :style="{ width: `${report.deliberationSuccessRate ?? 0}%` }" />
+              </div>
+            </article>
+            <article class="eni-kpi-card">
+              <div class="eni-kpi-label">Demandes traitées</div>
+              <div class="eni-kpi-value">{{ report.requestsSummary?.resolutionRate ?? 0 }}<span class="fs-6 fw-normal text-muted"> %</span></div>
+              <div class="small text-muted mt-1">{{ report.requestsSummary?.resolved ?? 0 }} / {{ report.requestsSummary?.total ?? 0 }} résolue(s)</div>
+            </article>
+            <article class="eni-kpi-card">
+              <div class="eni-kpi-label">Réclamations sur notes</div>
+              <div class="eni-kpi-value">{{ report.appealsSummary?.total ?? 0 }}</div>
+              <div class="small text-muted mt-1">
+                {{ report.appealsSummary?.pending ?? 0 }} en attente · {{ report.appealsSummary?.accepted ?? 0 }} acceptée(s)
+              </div>
+            </article>
+          </div>
+
+          <div class="d-flex flex-wrap gap-2 mb-3 no-print" role="tablist" aria-label="Sections du rapport">
+            <button
+              type="button"
+              class="btn btn-sm"
+              :class="reportSectionTab === 'notes' ? 'btn-primary' : 'btn-outline-secondary'"
+              @click="reportSectionTab = 'notes'"
+            >
+              Avancement des notes ({{ report.courseProgress?.length ?? 0 }})
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm"
+              :class="reportSectionTab === 'deliberations' ? 'btn-primary' : 'btn-outline-secondary'"
+              @click="reportSectionTab = 'deliberations'"
+            >
+              Bilan des délibérations ({{ report.deliberationsSummary?.length ?? 0 }})
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm"
+              :class="reportSectionTab === 'demandes' ? 'btn-primary' : 'btn-outline-secondary'"
+              @click="reportSectionTab = 'demandes'"
+            >
+              Demandes &amp; réclamations
+            </button>
+          </div>
+
+          <div v-show="reportSectionTab === 'notes'" class="table-responsive mb-3">
+            <h3 class="h6">Avancement des évaluations et notes par cours</h3>
+            <table class="sky-table table table-sm align-middle">
+              <thead>
+                <tr>
+                  <th>EC / Cours</th>
+                  <th>Enseignant</th>
+                  <th>Évaluations</th>
+                  <th>Notes saisies</th>
+                  <th>Notes validées</th>
+                  <th style="min-width: 140px;">Progression</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in report.courseProgress ?? []" :key="`${row.code_ec}-${row.teacher_name}`">
+                  <td>
+                    <strong>{{ row.code_ec }}</strong> · {{ row.course_title }}
+                    <div class="small text-muted">{{ row.filiere_code }} <span v-if="row.semester_label">· {{ row.semester_label }}</span></div>
+                  </td>
+                  <td>{{ row.teacher_name }}</td>
+                  <td>{{ row.evaluations_count }}</td>
+                  <td>{{ row.entered_grades }} / {{ row.expected_grades }}</td>
+                  <td>{{ row.validated_grades }} / {{ row.expected_grades }}</td>
+                  <td>
+                    <div class="d-flex align-items-center gap-2">
+                      <div class="progress flex-grow-1" style="height: 8px;">
+                        <div
+                          class="progress-bar"
+                          :class="row.completion_rate >= 100 ? 'bg-success' : row.completion_rate >= 50 ? 'bg-primary' : 'bg-warning'"
+                          :style="{ width: `${row.completion_rate}%` }"
+                        />
+                      </div>
+                      <span class="small fw-semibold">{{ row.completion_rate }}%</span>
+                    </div>
+                  </td>
+                </tr>
+                <tr v-if="!(report.courseProgress ?? []).length">
+                  <td colspan="6" class="text-center text-muted py-3">Aucun enseignement actif pour ces filtres.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div v-show="reportSectionTab === 'deliberations'" class="table-responsive mb-3">
+            <h3 class="h6">Synthèse des délibérations</h3>
+            <table class="sky-table table table-sm align-middle">
+              <thead>
+                <tr>
+                  <th>Période</th>
+                  <th>Session</th>
+                  <th>État</th>
+                  <th>Étudiants délibérés</th>
+                  <th>Validés</th>
+                  <th>Ajournés / Rattrapage</th>
+                  <th>Taux de réussite</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="delib in report.deliberationsSummary ?? []" :key="delib.id">
+                  <td><strong>{{ delib.academic_year }}</strong> · {{ delib.semester_label }}</td>
+                  <td>{{ delib.session_type }}</td>
+                  <td><StatusBadge :status="delib.status" /></td>
+                  <td>{{ delib.total_students }}</td>
+                  <td class="text-success fw-semibold">{{ delib.validated_students }}</td>
+                  <td class="text-danger">{{ delib.retake_students }}</td>
+                  <td><strong>{{ delib.success_rate }}%</strong></td>
+                </tr>
+                <tr v-if="!(report.deliberationsSummary ?? []).length">
+                  <td colspan="7" class="text-center text-muted py-3">Aucune délibération enregistrée pour ces filtres.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div v-show="reportSectionTab === 'demandes'" class="row g-3">
+            <div class="col-md-6">
+              <div class="report-metric">
+                <span>Demandes étudiantes (total / ouvertes / traitées)</span>
+                <strong>{{ report.requestsSummary?.total ?? 0 }} / {{ report.requestsSummary?.open ?? 0 }} / {{ report.requestsSummary?.resolved ?? 0 }}</strong>
+              </div>
+            </div>
+            <div class="col-md-6">
+              <div class="report-metric">
+                <span>Réclamations de notes (en attente / acceptées / rejetées)</span>
+                <strong>{{ report.appealsSummary?.pending ?? 0 }} / {{ report.appealsSummary?.accepted ?? 0 }} / {{ report.appealsSummary?.rejected ?? 0 }}</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <template v-else-if="activeModule === 'archives'">
+        <p class="small text-muted mb-3">
+          Retrouvez ici les éléments clôturés retirés des listes actives. Aucune trace n’est perdue : filtrez par type, par période ou par mot-clé et restaurez un élément si besoin.
+        </p>
+
+        <div class="workflow-form mb-3">
+          <div class="d-flex flex-wrap gap-2 mb-3" role="group" aria-label="Filtrer les archives par type">
+            <button
+              v-for="tab in ([
+                { key: 'TOUS', label: 'Tout', icon: 'fa-layer-group' },
+                { key: 'ANNONCE', label: 'Annonces', icon: 'fa-bullhorn' },
+                { key: 'AUTORISATION', label: 'Autorisations', icon: 'fa-key' },
+                { key: 'CAMPAGNE', label: 'Campagnes', icon: 'fa-calendar-check' },
+                { key: 'IMPORT', label: 'Imports', icon: 'fa-file-csv' },
+                { key: 'DEMANDE', label: 'Demandes', icon: 'fa-file-alt' },
+              ] as const)"
+              :key="tab.key"
+              type="button"
+              class="btn btn-sm"
+              :class="archiveFilters.type === tab.key ? 'btn-primary' : 'btn-outline-secondary'"
+              @click="archiveFilters.type = tab.key; loadArchives()"
+            >
+              <i class="fas me-1" :class="tab.icon" aria-hidden="true" />
+              {{ tab.label }}
+              <span class="badge ms-1" :class="archiveFilters.type === tab.key ? 'bg-light text-dark' : 'bg-secondary'">
+                {{ archivesData.countsByType[tab.key] ?? 0 }}
+              </span>
+            </button>
+          </div>
+
+          <div class="row g-2 align-items-end">
+            <div class="col-12 col-lg-7">
+              <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-1">
+                <span class="small fw-semibold">Période</span>
+                <label class="d-flex align-items-center gap-1 small mb-0">
+                  <span class="text-muted">Filtrer sur :</span>
+                  <select v-model="archiveFilters.dateCible" class="form-select form-select-sm w-auto" @change="loadArchives">
+                    <option value="ACTION">Date de l’action</option>
+                    <option value="ARCHIVAGE">Date d’archivage</option>
+                  </select>
+                </label>
+              </div>
+              <div class="d-flex flex-wrap gap-1" role="group" aria-label="Filtrer par période">
+                <button
+                  v-for="periodOption in ([
+                    { key: 'TOUTES', label: 'Toutes' },
+                    { key: 'JOUR', label: 'Aujourd’hui' },
+                    { key: 'SEMAINE', label: 'Cette semaine' },
+                    { key: 'MOIS', label: 'Ce mois' },
+                    { key: 'ANNEE', label: 'Cette année' },
+                    { key: 'PERSONNALISEE', label: 'Plage de dates' },
+                  ] as const)"
+                  :key="periodOption.key"
+                  type="button"
+                  class="btn btn-sm"
+                  :class="archiveFilters.periode === periodOption.key ? 'btn-dark' : 'btn-outline-secondary'"
+                  @click="archiveFilters.periode = periodOption.key; if (periodOption.key !== 'PERSONNALISEE') loadArchives()"
+                >
+                  {{ periodOption.label }}
+                </button>
+              </div>
+            </div>
+            <div class="col-12 col-lg-5">
+              <label class="mb-0">Recherche rapide
+                <div class="input-group input-group-sm">
+                  <input
+                    v-model="archiveFilters.q"
+                    class="form-control"
+                    type="search"
+                    placeholder="Titre, motif, cours, auteur…"
+                    @keyup.enter="loadArchives"
+                  />
+                  <button class="btn btn-outline-primary" type="button" :disabled="loadingArchives" @click="loadArchives">
+                    <i class="fas fa-search" aria-hidden="true" />
+                  </button>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <div v-if="archiveFilters.periode === 'PERSONNALISEE'" class="row g-2 align-items-end mt-2 pt-2 border-top">
+            <div class="col-6 col-md-3">
+              <label class="mb-0">Du
+                <input v-model="archiveFilters.dateDebut" class="form-control form-control-sm" type="date" />
+              </label>
+            </div>
+            <div class="col-6 col-md-3">
+              <label class="mb-0">Au
+                <input v-model="archiveFilters.dateFin" class="form-control form-control-sm" type="date" />
+              </label>
+            </div>
+            <div class="col-12 col-md-3">
+              <button class="btn btn-primary btn-sm" type="button" :disabled="loadingArchives" @click="loadArchives">
+                Appliquer la plage
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <p v-if="loadingArchives" class="small text-muted">Chargement des archives…</p>
+        <div v-else class="table-responsive">
+          <table class="sky-table table table-sm align-middle">
+            <thead>
+              <tr>
+                <th>Type</th>
+                <th>Élément archivé</th>
+                <th>État</th>
+                <th>Date de l’action</th>
+                <th>Archivé le</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in archivesData.items" :key="`${item.type}-${item.id}`">
+                <td><span class="badge bg-light text-dark border">{{ item.type_label }}</span></td>
+                <td>
+                  <strong>{{ item.title }}</strong>
+                  <div v-if="item.subtitle" class="small text-muted">{{ item.subtitle }}</div>
+                </td>
+                <td><StatusBadge :status="item.status" /></td>
+                <td class="text-nowrap">{{ formatDateTime(item.created_at) }}</td>
+                <td class="text-nowrap">
+                  {{ formatDateTime(item.archived_at) }}
+                  <div class="small text-muted">Par : {{ item.archived_by }}</div>
+                </td>
+                <td>
+                  <button
+                    class="btn btn-sm btn-outline-primary"
+                    type="button"
+                    :disabled="saving"
+                    @click="restoreArchivedItem(item)"
+                  >
+                    <i class="fas fa-undo me-1" aria-hidden="true" />Restaurer
+                  </button>
+                </td>
+              </tr>
+              <tr v-if="!archivesData.items.length">
+                <td colspan="6" class="text-center text-muted py-4">
+                  Aucun élément archivé ne correspond à ces critères.
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </template>
     </section>

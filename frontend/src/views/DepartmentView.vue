@@ -40,6 +40,7 @@ type DepartmentWorkflowModule =
   | 'announcements'
   | 'requests'
   | 'reports'
+  | 'archives'
 
 const route = useRoute()
 const router = useRouter()
@@ -55,6 +56,7 @@ const WORKFLOW_MODULES: readonly DepartmentWorkflowModule[] = [
   'announcements',
   'requests',
   'reports',
+  'archives',
 ]
 type DepartmentSection = 'dashboard' | 'assignments' | 'enrollment' | DepartmentWorkflowModule
 const campaignsMenuOpen = ref(false)
@@ -529,6 +531,11 @@ onMounted(async () => {
       <li :class="{ active: activeSidebarItem === 'reports' }">
         <a href="#department-workflow-panel" @click.prevent="activeSidebarItem = 'reports'; activeWorkflowModule = 'reports'; closeSidebar()">
           <i class="fas fa-chart-bar" />Rapports
+        </a>
+      </li>
+      <li :class="{ active: activeSidebarItem === 'archives' }">
+        <a href="#department-workflow-panel" @click.prevent="activeSidebarItem = 'archives'; activeWorkflowModule = 'archives'; closeSidebar()">
+          <i class="fas fa-archive" />Archives
         </a>
       </li>
       <p class="others-label">Autres espaces</p>

@@ -161,7 +161,9 @@ describe('DepartmentWorkflowHub', () => {
     const wrapper = mount(DepartmentWorkflowHub, { props: { departmentId: 'dept-1', activeModule: 'reports' } })
     await flushPromises()
 
-    expect(wrapper.text()).toContain('12')
-    expect(wrapper.text()).toContain('Inscriptions validées')
+    expect(wrapper.text()).toContain('Complétion des notes validées')
+    expect(wrapper.text()).toContain('Réussite aux délibérations')
+    expect(wrapper.text()).toContain('Avancement des évaluations et notes par cours')
+    expect(wrapper.text()).toContain('Exporter CSV')
   })
 })

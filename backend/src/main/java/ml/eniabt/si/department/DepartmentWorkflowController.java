@@ -9,6 +9,7 @@ import java.sql.Timestamp;
 import java.sql.PreparedStatement;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -86,7 +87,8 @@ public class DepartmentWorkflowController {
         from campagne_saisie c
         join annee_academique a on a.id = c.annee_id
         left join utilisateur u on u.id = c.responsable_id
-        where c.perimetre_json ->> 'departmentId' = ?
+        where c.archive_le is null
+          and (c.perimetre_json ->> 'departmentId' = ?
            or exists (
              select 1 from importation i
              join evaluation ev on ev.id = i.evaluation_id
@@ -96,7 +98,7 @@ public class DepartmentWorkflowController {
              join programme_pedagogique p on p.id = pu.programme_id
              join filiere f on f.id = p.filiere_id
              where i.campagne_id = c.id and f.departement_id = ?
-           )
+           ))
         order by c.date_ouverture desc
         """, departmentId.toString(), departmentId);
   }
@@ -781,7 +783,7 @@ public class DepartmentWorkflowController {
           select ri.nb_lignes_lues, ri.nb_lignes_valides, ri.nb_lignes_erreur
           from rapport_import ri where ri.import_id = i.id order by ri.date_rapport desc limit 1
         ) r on true
-        where f.departement_id = ?
+        where f.departement_id = ? and i.archive_le is null
         order by i.date_depot desc
         """, departmentId);
   }
@@ -1037,7 +1039,7 @@ public class DepartmentWorkflowController {
         from demande_etudiant d
         join type_demande td on td.id = d.type_demande_id
         join etudiant e on e.id = d.etudiant_id
-        where d.departement_id = ?
+        where d.departement_id = ? and d.archive_le is null
         order by d.date_creation desc
         """, departmentId);
   }
@@ -1092,7 +1094,11 @@ public class DepartmentWorkflowController {
 
   @GetMapping("/rapports")
   public Map<String, Object> reports(
-      @PathVariable UUID departmentId, Authentication authentication) {
+      @PathVariable UUID departmentId,
+      @RequestParam(required = false) UUID academicYearId,
+      @RequestParam(required = false) UUID semesterId,
+      @RequestParam(required = false) UUID filiereId,
+      Authentication authentication) {
     verifyDepartmentAccess(departmentId, authentication);
     Map<String, Object> report = new LinkedHashMap<>();
     report.put("generatedAt", Instant.now());
@@ -1124,7 +1130,7 @@ public class DepartmentWorkflowController {
         """, departmentId));
     report.put("openRequests", count("""
         select count(*) from demande_etudiant
-        where departement_id = ? and statut_courant in ('SOUMISE', 'EN_COURS', 'EN_ATTENTE')
+        where departement_id = ? and archive_le is null and statut_courant in ('SOUMISE', 'EN_COURS', 'EN_ATTENTE')
         """, departmentId));
     report.put("gradeSubmissionsPending", count("""
         select count(*) from importation i
@@ -1134,9 +1140,503 @@ public class DepartmentWorkflowController {
         join programme_ue pu on pu.id = ue.programme_ue_id
         join programme_pedagogique p on p.id = pu.programme_id
         join filiere f on f.id = p.filiere_id
-        where f.departement_id = ? and i.statut in ('SOUMISE', 'A_CORRIGER')
+        where f.departement_id = ? and i.archive_le is null and i.statut in ('SOUMISE', 'A_CORRIGER')
         """, departmentId));
+
+    var academicYears = jdbc.queryForList(
+        "select id, libelle as label from annee_academique order by date_debut desc");
+    var semesters = jdbc.queryForList(
+        "select id, code, libelle as label from semestre order by ordre");
+    var filieres = jdbc.queryForList(
+        "select id, code, libelle as label from filiere where departement_id = ? order by libelle",
+        departmentId);
+    report.put("filterOptions", Map.of(
+        "academicYears", academicYears,
+        "semesters", semesters,
+        "filieres", filieres));
+
+    var progressSql = new StringBuilder("""
+        select ec.code_ec,
+               ec.intitule as course_title,
+               e.nom || ' ' || e.prenoms as teacher_name,
+               f.code as filiere_code,
+               s.libelle as semester_label,
+               count(distinct ev.id) as evaluations_count,
+               count(distinct ie.id) * greatest(count(distinct ev.id), 1) as expected_grades,
+               count(distinct case when n.id is not null and n.statut_note <> 'REJETEE' then n.id end) as entered_grades,
+               count(distinct case when n.statut_note = 'VALIDEE' then n.id end) as validated_grades
+        from affectation_enseignement ae
+        join enseignant e on e.id = ae.enseignant_id
+        join ue_element ue on ue.id = ae.ue_element_id
+        join element_constitutif ec on ec.id = ue.ec_id
+        join programme_ue pu on pu.id = ue.programme_ue_id
+        join unite_enseignement unite on unite.id = pu.ue_id
+        join programme_pedagogique p on p.id = pu.programme_id
+        join filiere f on f.id = p.filiere_id
+        left join semestre s on s.id = unite.semestre_id
+        left join evaluation ev on ev.affectation_id = ae.id
+        left join inscription_ec ie on ie.ue_element_id = ue.id and ie.statut in ('INSCRIT', 'INSCRITE', 'VALIDEE')
+        left join inscription_pedagogique ip on ip.id = ie.inscription_id and ip.statut = 'VALIDEE'
+        """);
+    var progressParams = new ArrayList<Object>();
+    if (academicYearId != null) {
+      progressSql.append(" and ip.annee_id = ? ");
+      progressParams.add(academicYearId);
+    }
+    progressSql.append("""
+        left join note n on n.evaluation_id = ev.id and n.inscription_ec_id = ie.id and n.composante_id is null
+        where f.departement_id = ?
+          and ae.statut = 'ACTIVE'
+        """);
+    progressParams.add(departmentId);
+    if (academicYearId != null) {
+      progressSql.append(" and s.annee_id = ? ");
+      progressParams.add(academicYearId);
+    }
+    if (semesterId != null) {
+      progressSql.append(" and unite.semestre_id = ? ");
+      progressParams.add(semesterId);
+    }
+    if (filiereId != null) {
+      progressSql.append(" and f.id = ? ");
+      progressParams.add(filiereId);
+    }
+    progressSql.append("""
+        group by ec.code_ec, ec.intitule, e.nom, e.prenoms, f.code, s.libelle
+        order by ec.code_ec, teacher_name
+        """);
+    var courseProgress = jdbc.queryForList(progressSql.toString(), progressParams.toArray());
+
+    long totalExpectedGrades = 0;
+    long totalValidatedGrades = 0;
+    for (var row : courseProgress) {
+      long exp = ((Number) row.get("expected_grades")).longValue();
+      long val = ((Number) row.get("validated_grades")).longValue();
+      totalExpectedGrades += exp;
+      totalValidatedGrades += val;
+      int rate = exp > 0 ? (int) Math.min(100, Math.round((val * 100.0) / exp)) : 0;
+      row.put("completion_rate", rate);
+    }
+    report.put("courseProgress", courseProgress);
+    report.put("gradeCompletionRate", totalExpectedGrades > 0
+        ? (int) Math.min(100, Math.round((totalValidatedGrades * 100.0) / totalExpectedGrades))
+        : 0);
+
+    var delibSql = new StringBuilder("""
+        select d.id,
+               aa.libelle as academic_year,
+               coalesce(s.libelle, 'Semestre') as semester_label,
+               coalesce(d.type_session, 'NORMALE') as session_type,
+               d.statut as status,
+               d.date_deliberation,
+               count(distinct dd.id) as total_students,
+               count(distinct case when upper(dd.decision) in ('ADMIS', 'VALIDE', 'VALIDEE', 'COMPENSE') then dd.id end) as validated_students,
+               count(distinct case when upper(dd.decision) in ('AJOURNE', 'RATTRAPAGE', 'NON_VALIDE') then dd.id end) as retake_students
+        from deliberation d
+        join annee_academique aa on aa.id = d.annee_id
+        left join semestre s on s.id = d.semestre_id
+        left join decision_deliberation dd on dd.deliberation_id = d.id
+        where d.departement_id = ?
+        """);
+    var delibParams = new ArrayList<Object>();
+    delibParams.add(departmentId);
+    if (academicYearId != null) {
+      delibSql.append(" and d.annee_id = ? ");
+      delibParams.add(academicYearId);
+    }
+    if (semesterId != null) {
+      delibSql.append(" and d.semestre_id = ? ");
+      delibParams.add(semesterId);
+    }
+    delibSql.append("""
+        group by d.id, aa.libelle, s.libelle, d.type_session, d.statut, d.date_deliberation
+        order by d.date_deliberation desc
+        """);
+    var deliberationsSummary = jdbc.queryForList(delibSql.toString(), delibParams.toArray());
+
+    long totalDelibStudents = 0;
+    long totalValidatedStudents = 0;
+    for (var row : deliberationsSummary) {
+      long tot = ((Number) row.get("total_students")).longValue();
+      long val = ((Number) row.get("validated_students")).longValue();
+      totalDelibStudents += tot;
+      totalValidatedStudents += val;
+      row.put("success_rate", tot > 0 ? (int) Math.round((val * 100.0) / tot) : 0);
+    }
+    report.put("deliberationsSummary", deliberationsSummary);
+    report.put("deliberationSuccessRate", totalDelibStudents > 0
+        ? (int) Math.round((totalValidatedStudents * 100.0) / totalDelibStudents)
+        : 0);
+
+    long reqTotal = count("select count(*) from demande_etudiant where departement_id = ?", departmentId);
+    long reqResolved = count("""
+        select count(*) from demande_etudiant
+        where departement_id = ? and statut_courant in ('ACCEPTEE', 'REFUSEE', 'CLOTUREE')
+        """, departmentId);
+    long reqOpen = count("""
+        select count(*) from demande_etudiant
+        where departement_id = ? and archive_le is null and statut_courant in ('SOUMISE', 'EN_COURS', 'EN_ATTENTE')
+        """, departmentId);
+    long appealsTotal = count("""
+        select count(*) from reclamation_note r
+        join deliberation d on d.id = r.deliberation_id
+        where d.departement_id = ?
+        """, departmentId);
+    long appealsPending = count("""
+        select count(*) from reclamation_note r
+        join deliberation d on d.id = r.deliberation_id
+        where d.departement_id = ? and r.statut = 'SOUMISE'
+        """, departmentId);
+    long appealsAccepted = count("""
+        select count(*) from reclamation_note r
+        join deliberation d on d.id = r.deliberation_id
+        where d.departement_id = ? and r.statut = 'ACCEPTEE'
+        """, departmentId);
+    long appealsRejected = count("""
+        select count(*) from reclamation_note r
+        join deliberation d on d.id = r.deliberation_id
+        where d.departement_id = ? and r.statut = 'REJETEE'
+        """, departmentId);
+
+    report.put("requestsSummary", Map.of(
+        "total", reqTotal,
+        "open", reqOpen,
+        "resolved", reqResolved,
+        "resolutionRate", reqTotal > 0 ? (int) Math.round((reqResolved * 100.0) / reqTotal) : 0));
+    report.put("appealsSummary", Map.of(
+        "total", appealsTotal,
+        "pending", appealsPending,
+        "accepted", appealsAccepted,
+        "rejected", appealsRejected));
+
     return report;
+  }
+
+  @PutMapping("/campagnes/{campaignId}/archivage")
+  @Transactional
+  public Map<String, Object> archiveCampaign(
+      @PathVariable UUID departmentId,
+      @PathVariable UUID campaignId,
+      Authentication authentication) {
+    verifyDepartmentAccess(departmentId, authentication);
+    var campaign = findCampaign(departmentId, campaignId);
+    if (campaign == null) throw notFound("Campagne introuvable dans ce département.");
+    if (!"FERMEE".equals(campaign.get("statut"))) {
+      throw conflict("Fermez d’abord la campagne avant de l’archiver.");
+    }
+    UUID actorId = userId(authentication);
+    int updated = jdbc.update(
+        "update campagne_saisie set archive_le = now(), archive_par_id = ? where id = ? and archive_le is null",
+        actorId, campaignId);
+    if (updated != 1) throw notFound("Campagne introuvable ou déjà archivée.");
+    audit(actorId, "CAMPAIGN_ARCHIVED", "campagne_saisie", campaignId, "Campagne archivée : " + campaign.get("libelle"));
+    return Map.of("id", campaignId, "archived", true);
+  }
+
+  @PutMapping("/campagnes/{campaignId}/restauration")
+  @Transactional
+  public Map<String, Object> restoreCampaign(
+      @PathVariable UUID departmentId,
+      @PathVariable UUID campaignId,
+      Authentication authentication) {
+    verifyDepartmentAccess(departmentId, authentication);
+    var campaign = findCampaign(departmentId, campaignId);
+    if (campaign == null) throw notFound("Campagne introuvable dans ce département.");
+    UUID actorId = userId(authentication);
+    int updated = jdbc.update(
+        "update campagne_saisie set archive_le = null, archive_par_id = null where id = ? and archive_le is not null",
+        campaignId);
+    if (updated != 1) throw notFound("Campagne archivée introuvable.");
+    audit(actorId, "CAMPAIGN_RESTORED", "campagne_saisie", campaignId, "Campagne restaurée : " + campaign.get("libelle"));
+    return Map.of("id", campaignId, "archived", false);
+  }
+
+  @PutMapping("/soumissions/{importId}/archivage")
+  @Transactional
+  public Map<String, Object> archiveImport(
+      @PathVariable UUID departmentId,
+      @PathVariable UUID importId,
+      Authentication authentication) {
+    verifyDepartmentAccess(departmentId, authentication);
+    var status = jdbc.query("""
+        select i.statut from importation i
+        join evaluation ev on ev.id = i.evaluation_id
+        join affectation_enseignement ae on ae.id = ev.affectation_id
+        join ue_element ue on ue.id = ae.ue_element_id
+        join programme_ue pu on pu.id = ue.programme_ue_id
+        join programme_pedagogique p on p.id = pu.programme_id
+        join filiere f on f.id = p.filiere_id
+        where i.id = ? and f.departement_id = ? and i.archive_le is null
+        """, rs -> rs.next() ? rs.getString("statut") : null, importId, departmentId);
+    if (status == null) throw notFound("Import introuvable ou déjà archivé.");
+    if (!List.of("VALIDEE", "REJETEE").contains(status)) {
+      throw conflict("Seul un import validé ou rejeté peut être archivé.");
+    }
+    UUID actorId = userId(authentication);
+    jdbc.update("update importation set archive_le = now(), archive_par_id = ? where id = ?", actorId, importId);
+    audit(actorId, "IMPORT_ARCHIVED", "importation", importId, "Import archivé (" + status + ")");
+    return Map.of("id", importId, "archived", true);
+  }
+
+  @PutMapping("/soumissions/{importId}/restauration")
+  @Transactional
+  public Map<String, Object> restoreImport(
+      @PathVariable UUID departmentId,
+      @PathVariable UUID importId,
+      Authentication authentication) {
+    verifyDepartmentAccess(departmentId, authentication);
+    UUID actorId = userId(authentication);
+    int updated = jdbc.update("""
+        update importation i
+        set archive_le = null, archive_par_id = null
+        from evaluation ev
+        join affectation_enseignement ae on ae.id = ev.affectation_id
+        join ue_element ue on ue.id = ae.ue_element_id
+        join programme_ue pu on pu.id = ue.programme_ue_id
+        join programme_pedagogique p on p.id = pu.programme_id
+        join filiere f on f.id = p.filiere_id
+        where i.id = ? and ev.id = i.evaluation_id
+          and f.departement_id = ? and i.archive_le is not null
+        """, importId, departmentId);
+    if (updated != 1) throw notFound("Import archivé introuvable.");
+    audit(actorId, "IMPORT_RESTORED", "importation", importId, "Import restauré depuis les archives");
+    return Map.of("id", importId, "archived", false);
+  }
+
+  @PutMapping("/demandes/{requestId}/archivage")
+  @Transactional
+  public Map<String, Object> archiveRequest(
+      @PathVariable UUID departmentId,
+      @PathVariable UUID requestId,
+      Authentication authentication) {
+    verifyDepartmentAccess(departmentId, authentication);
+    String current = jdbc.query("""
+        select statut_courant from demande_etudiant
+        where id = ? and departement_id = ? and archive_le is null
+        for update
+        """, rs -> rs.next() ? rs.getString(1) : null, requestId, departmentId);
+    if (current == null) throw notFound("Demande introuvable ou déjà archivée.");
+    if (!List.of("CLOTUREE", "ACCEPTEE", "REFUSEE").contains(current)) {
+      throw conflict("Clôturez ou traitez d’abord cette demande avant de l’archiver.");
+    }
+    UUID actorId = userId(authentication);
+    jdbc.update("update demande_etudiant set archive_le = now(), archive_par_id = ? where id = ?", actorId, requestId);
+    audit(actorId, "REQUEST_ARCHIVED", "demande_etudiant", requestId, "Demande archivée (" + current + ")");
+    return Map.of("id", requestId, "archived", true);
+  }
+
+  @PutMapping("/demandes/{requestId}/restauration")
+  @Transactional
+  public Map<String, Object> restoreRequest(
+      @PathVariable UUID departmentId,
+      @PathVariable UUID requestId,
+      Authentication authentication) {
+    verifyDepartmentAccess(departmentId, authentication);
+    UUID actorId = userId(authentication);
+    int updated = jdbc.update("""
+        update demande_etudiant set archive_le = null, archive_par_id = null
+        where id = ? and departement_id = ? and archive_le is not null
+        """, requestId, departmentId);
+    if (updated != 1) throw notFound("Demande archivée introuvable.");
+    audit(actorId, "REQUEST_RESTORED", "demande_etudiant", requestId, "Demande restaurée depuis les archives");
+    return Map.of("id", requestId, "archived", false);
+  }
+
+  @GetMapping("/archives")
+  public Map<String, Object> archives(
+      @PathVariable UUID departmentId,
+      @RequestParam(required = false, defaultValue = "TOUS") String type,
+      @RequestParam(required = false, defaultValue = "TOUTES") String periode,
+      @RequestParam(required = false, defaultValue = "ACTION") String dateCible,
+      @RequestParam(required = false) LocalDate dateDebut,
+      @RequestParam(required = false) LocalDate dateFin,
+      @RequestParam(required = false, defaultValue = "") String q,
+      Authentication authentication) {
+    verifyDepartmentAccess(departmentId, authentication);
+    String normalizedType = normalize(type);
+    String normalizedPeriode = normalize(periode);
+    String normalizedDateField = "ARCHIVAGE".equals(normalize(dateCible)) ? "archived_at" : "created_at";
+    String search = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
+
+    ZoneId zone = ZoneId.systemDefault();
+    LocalDate today = LocalDate.now(zone);
+    Instant fromTs = null;
+    Instant toTs = null;
+    switch (normalizedPeriode) {
+      case "JOUR" -> {
+        fromTs = today.atStartOfDay(zone).toInstant();
+        toTs = today.plusDays(1).atStartOfDay(zone).toInstant();
+      }
+      case "SEMAINE" -> {
+        fromTs = today.minusDays(6).atStartOfDay(zone).toInstant();
+        toTs = today.plusDays(1).atStartOfDay(zone).toInstant();
+      }
+      case "MOIS" -> {
+        fromTs = today.withDayOfMonth(1).atStartOfDay(zone).toInstant();
+        toTs = today.plusDays(1).atStartOfDay(zone).toInstant();
+      }
+      case "ANNEE" -> {
+        fromTs = today.withDayOfYear(1).atStartOfDay(zone).toInstant();
+        toTs = today.plusDays(1).atStartOfDay(zone).toInstant();
+      }
+      case "PERSONNALISEE" -> {
+        if (dateDebut != null) fromTs = dateDebut.atStartOfDay(zone).toInstant();
+        if (dateFin != null) toTs = dateFin.plusDays(1).atStartOfDay(zone).toInstant();
+      }
+      default -> {
+        // TOUTES : aucun filtre de date
+      }
+    }
+
+    List<Map<String, Object>> all = jdbc.queryForList("""
+        select 'ANNONCE' as type,
+               'Annonce' as type_label,
+               a.id,
+               a.titre as title,
+               coalesce(left(a.contenu, 140), '') as subtitle,
+               a.statut as status,
+               a.date_creation as created_at,
+               a.archive_le as archived_at,
+               coalesce(u.login, '—') as archived_by
+        from annonce a
+        left join utilisateur u on u.id = a.archive_par_id
+        where a.departement_id = ? and a.archive_le is not null
+
+        union all
+
+        select 'AUTORISATION' as type,
+               'Autorisation temporaire' as type_label,
+               ac.id,
+               ec.code_ec || ' · ' || ev.libelle as title,
+               e.nom || ' ' || e.prenoms || ' — ' || ac.motif as subtitle,
+               case when ac.date_fermeture is not null then 'FERMEE' else 'EXPIREE' end as status,
+               ac.date_debut as created_at,
+               ac.archive_le as archived_at,
+               coalesce(u.login, '—') as archived_by
+        from autorisation_correction_enseignant ac
+        join evaluation ev on ev.id = ac.evaluation_id
+        join enseignant e on e.id = ac.enseignant_id
+        join affectation_enseignement ae on ae.id = ev.affectation_id
+        join ue_element ue on ue.id = ae.ue_element_id
+        join element_constitutif ec on ec.id = ue.ec_id
+        join programme_ue pu on pu.id = ue.programme_ue_id
+        join programme_pedagogique p on p.id = pu.programme_id
+        join filiere f on f.id = p.filiere_id
+        left join utilisateur u on u.id = ac.archive_par_id
+        where f.departement_id = ? and ac.archive_le is not null
+
+        union all
+
+        select 'CAMPAGNE' as type,
+               'Campagne de notes' as type_label,
+               c.id,
+               c.libelle as title,
+               'Année ' || aa.libelle as subtitle,
+               c.statut as status,
+               c.date_ouverture as created_at,
+               c.archive_le as archived_at,
+               coalesce(u.login, '—') as archived_by
+        from campagne_saisie c
+        join annee_academique aa on aa.id = c.annee_id
+        left join utilisateur u on u.id = c.archive_par_id
+        where c.archive_le is not null
+          and (c.perimetre_json ->> 'departmentId' = ?
+               or exists (
+                 select 1 from importation i
+                 join evaluation ev on ev.id = i.evaluation_id
+                 join affectation_enseignement ae on ae.id = ev.affectation_id
+                 join ue_element ue on ue.id = ae.ue_element_id
+                 join programme_ue pu on pu.id = ue.programme_ue_id
+                 join programme_pedagogique p on p.id = pu.programme_id
+                 join filiere f on f.id = p.filiere_id
+                 where i.campagne_id = c.id and f.departement_id = ?
+               ))
+
+        union all
+
+        select 'IMPORT' as type,
+               'Import de notes' as type_label,
+               i.id,
+               ec.code_ec || ' · ' || ev.libelle as title,
+               coalesce(c.libelle, 'Hors campagne') || ' — ' || e.nom || ' ' || e.prenoms as subtitle,
+               i.statut as status,
+               i.date_depot as created_at,
+               i.archive_le as archived_at,
+               coalesce(u.login, '—') as archived_by
+        from importation i
+        join evaluation ev on ev.id = i.evaluation_id
+        join affectation_enseignement ae on ae.id = ev.affectation_id
+        join enseignant e on e.id = ae.enseignant_id
+        join ue_element ue on ue.id = ae.ue_element_id
+        join element_constitutif ec on ec.id = ue.ec_id
+        join programme_ue pu on pu.id = ue.programme_ue_id
+        join programme_pedagogique p on p.id = pu.programme_id
+        join filiere f on f.id = p.filiere_id
+        left join campagne_saisie c on c.id = i.campagne_id
+        left join utilisateur u on u.id = i.archive_par_id
+        where f.departement_id = ? and i.archive_le is not null
+
+        union all
+
+        select 'DEMANDE' as type,
+               'Demande étudiante' as type_label,
+               d.id,
+               d.reference_unique || ' · ' || d.objet as title,
+               et.prenoms || ' ' || et.nom || ' (' || et.matricule || ')' as subtitle,
+               d.statut_courant as status,
+               d.date_creation as created_at,
+               d.archive_le as archived_at,
+               coalesce(u.login, '—') as archived_by
+        from demande_etudiant d
+        join etudiant et on et.id = d.etudiant_id
+        left join utilisateur u on u.id = d.archive_par_id
+        where d.departement_id = ? and d.archive_le is not null
+        """,
+        departmentId,
+        departmentId,
+        departmentId.toString(),
+        departmentId,
+        departmentId,
+        departmentId);
+
+    Map<String, Integer> countsByType = new LinkedHashMap<>();
+    countsByType.put("TOUS", 0);
+    countsByType.put("ANNONCE", 0);
+    countsByType.put("AUTORISATION", 0);
+    countsByType.put("CAMPAGNE", 0);
+    countsByType.put("IMPORT", 0);
+    countsByType.put("DEMANDE", 0);
+
+    List<Map<String, Object>> filtered = new ArrayList<>();
+    Instant finalFrom = fromTs;
+    Instant finalTo = toTs;
+    all.stream()
+        .sorted((a, b) -> ((Timestamp) b.get("archived_at")).compareTo((Timestamp) a.get("archived_at")))
+        .filter(item -> {
+          Instant targetDate = ((Timestamp) item.get(normalizedDateField)).toInstant();
+          if (finalFrom != null && targetDate.isBefore(finalFrom)) return false;
+          if (finalTo != null && !targetDate.isBefore(finalTo)) return false;
+          if (!search.isBlank()) {
+            String hay = (String.valueOf(item.get("title")) + " "
+                + String.valueOf(item.get("subtitle")) + " "
+                + String.valueOf(item.get("archived_by")) + " "
+                + String.valueOf(item.get("type_label"))).toLowerCase(Locale.ROOT);
+            if (!hay.contains(search)) return false;
+          }
+          return true;
+        })
+        .forEach(item -> {
+          String itemType = String.valueOf(item.get("type"));
+          countsByType.put("TOUS", countsByType.get("TOUS") + 1);
+          countsByType.computeIfPresent(itemType, (k, v) -> v + 1);
+          if ("TOUS".equals(normalizedType) || normalizedType.equals(itemType)) {
+            filtered.add(item);
+          }
+        });
+
+    return Map.of(
+        "items", filtered,
+        "countsByType", countsByType);
   }
 
   private Map<String, Object> findCampaign(UUID departmentId, UUID campaignId) {
