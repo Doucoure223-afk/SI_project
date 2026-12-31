@@ -163,8 +163,8 @@ public class DepartmentEnrollmentController {
     var courseEnrollments = jdbc.queryForList("""
         select ie.id, ie.origine as origin, ie.statut as status,
                a.libelle as academic_year,
-               ue.code as ue_code, ue.libelle as ue_label,
-               ec.code as ec_code, ec.libelle as ec_label
+               ue.code_ue as ue_code, ue.intitule as ue_label,
+               ec.code_ec as ec_code, ec.intitule as ec_label
         from inscription_ec ie
         join inscription_pedagogique ip on ip.id = ie.inscription_id
         join promotion pr on pr.id = ip.promotion_id
@@ -172,11 +172,11 @@ public class DepartmentEnrollmentController {
         join programme_pedagogique p on p.id = ip.programme_id
         join filiere f on f.id = p.filiere_id
         join ue_element uel on uel.id = ie.ue_element_id
-        join element_constitutif ec on ec.id = uel.element_id
+        join element_constitutif ec on ec.id = uel.ec_id
         join programme_ue pu on pu.id = uel.programme_ue_id
         join unite_enseignement ue on ue.id = pu.ue_id
         where ip.etudiant_id = ? and f.departement_id = ?
-        order by a.date_debut desc, ue.code, ec.code
+        order by a.date_debut desc, ue.code_ue, ec.code_ec
         """, studentId, departmentId);
     return Map.of(
         "student", students.getFirst(),

@@ -63,6 +63,8 @@ const campaignsMenuOpen = ref(false)
 const deliberationsMenuOpen = ref(false)
 
 const departments = ref<Department[]>([])
+const accessibleDepartments = ref<Department[]>([])
+const isAdminSession = ref(false)
 const selectedDepartment = ref('')
 const overview = ref<DepartmentOverview | null>(null)
 const programmes = ref<DepartmentProgram[]>([])
@@ -215,10 +217,24 @@ async function fetchWorkspaceData() {
   references.value = nextReferences
   assignments.value = nextAssignments
   await loadPilotage()
+  const me = typeof authApi?.me === 'function' ? await authApi.me().catch(() => null) : null
+  isAdminSession.value = Boolean(me?.roles?.includes('ADMIN'))
+  accessibleDepartments.value = me?.departments?.length
+    ? me.departments.map((d) => ({
+        id: d.departement_id || d.id,
+        code: d.code,
+        libelle: d.libelle,
+        actif: true,
+      }))
+    : departments.value
   lastUpdated.value = new Date()
   authenticated.value = true
   await syncRouteQuery()
 }
+
+const selectableDepartments = computed(() =>
+  isAdminSession.value ? departments.value : accessibleDepartments.value,
+)
 
 async function connect() {
   if (loadingWorkspace.value) return
@@ -648,11 +664,20 @@ onMounted(async () => {
         <h1 v-else-if="activeSidebarItem === 'assignments'" class="title-1 mb-0">Affectations pédagogiques</h1>
         <h1 v-else-if="activeSidebarItem === 'enrollment'" class="title-1 mb-0">Scolarité</h1>
         <div class="d-flex align-items-center gap-2">
-          <select class="form-select form-select-sm" style="width: auto" v-model="selectedDepartment" @change="changeDepartment">
-            <option v-for="department in departments" :key="department.id" :value="department.id">
+          <select
+            v-if="selectableDepartments.length > 1"
+            class="form-select form-select-sm"
+            style="width: auto"
+            v-model="selectedDepartment"
+            @change="changeDepartment"
+          >
+            <option v-for="department in selectableDepartments" :key="department.id" :value="department.id">
               {{ department.libelle }} · {{ department.code }}
             </option>
           </select>
+          <span v-else class="badge bg-light text-dark border px-3 py-2">
+            {{ overview.department.label }} · {{ overview.department.code }}
+          </span>
           <button class="btn btn-light btn-sm" type="button" :disabled="loadingWorkspace" @click="refreshWorkspace">
             <i class="fas fa-sync-alt" /> Actualiser
           </button>
