@@ -649,6 +649,32 @@ export type DepartmentReportDeliberation = {
   retake_students: number
   success_rate: number
 }
+export type ArchivedDepartmentReportSummary = {
+  id: string
+  titre: string
+  annee_id: string | null
+  annee_libelle: string | null
+  semestre_id: string | null
+  semestre_libelle: string | null
+  filiere_id: string | null
+  filiere_code: string | null
+  periode_libelle: string
+  version_num: number
+  date_generation: string
+  archive_le: string
+  author_login: string
+  grade_completion_rate: number
+  deliberation_success_rate: number
+}
+export type ArchivedDepartmentReportDetail = {
+  id: string
+  titre: string
+  periode_libelle: string
+  version_num: number
+  date_generation: string
+  author_login: string
+  report: DepartmentReport
+}
 export type DepartmentReport = {
   generatedAt: string
   department: { id: string; code: string; label: string }
@@ -1089,6 +1115,33 @@ export const departmentWorkflowApi = {
     const suffix = query.toString() ? `?${query.toString()}` : ''
     return request<DepartmentReport>(`/departements/${id}/rapports${suffix}`)
   },
+  archiveReport: (id: string, input: { title?: string; academicYearId?: string; semesterId?: string; filiereId?: string }) =>
+    request<{ id: string; titre: string; version_num: number; periode_libelle: string }>(
+      `/departements/${id}/rapports/archives`,
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
+  archivedReports: (id: string, params?: {
+    academicYearId?: string
+    semesterId?: string
+    filiereId?: string
+    periode?: ArchivePeriod
+    dateDebut?: string
+    dateFin?: string
+    q?: string
+  }) => {
+    const query = new URLSearchParams()
+    if (params?.academicYearId) query.set('academicYearId', params.academicYearId)
+    if (params?.semesterId) query.set('semesterId', params.semesterId)
+    if (params?.filiereId) query.set('filiereId', params.filiereId)
+    if (params?.periode) query.set('periode', params.periode)
+    if (params?.dateDebut) query.set('dateDebut', params.dateDebut)
+    if (params?.dateFin) query.set('dateFin', params.dateFin)
+    if (params?.q?.trim()) query.set('q', params.q.trim())
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return request<ArchivedDepartmentReportSummary[]>(`/departements/${id}/rapports/archives${suffix}`)
+  },
+  archivedReportDetail: (id: string, reportId: string) =>
+    request<ArchivedDepartmentReportDetail>(`/departements/${id}/rapports/archives/${reportId}`),
 }
 
 export type ArchiveType = 'TOUS' | 'ANNONCE' | 'AUTORISATION' | 'CAMPAGNE' | 'IMPORT' | 'DEMANDE'
