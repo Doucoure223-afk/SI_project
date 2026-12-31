@@ -48,6 +48,8 @@ function mockDepartmentApi() {
     if (url.endsWith(`/departements/${departmentId}/programmes`) && method === 'POST') return response({ id: 'new-program', status: 'created' }, 201)
     if (url.endsWith(`/departements/${departmentId}/programmes`)) return response([baseProgramme])
     if (url.endsWith(`/departements/${departmentId}/references`)) return response(references)
+    if (url.endsWith(`/departements/${departmentId}/reclamations`)) return response([])
+    if (url.endsWith(`/departements/${departmentId}/rattrapages`)) return response([])
     if (url.endsWith(`/departements/${departmentId}/affectations`)) return response([])
     if (url.includes(`/departements/${departmentId}/pilotage/effectifs`)) {
       return response({
@@ -290,6 +292,6 @@ describe('DepartmentView', () => {
     const retakesLink = wrapper.findAll('#deliberations-submenu a').find((a) => a.text().includes('Programmation des rattrapages'))
     await retakesLink!.trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('Programmer une session de rattrapage')
+    expect(wrapper.text()).toContain('Programmer une session')
   })
 })

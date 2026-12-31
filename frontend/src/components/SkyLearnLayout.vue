@@ -39,6 +39,7 @@ const profileOpen = ref(false)
 
 const roleNavItems = computed(() => navigationForRoles(props.roles ?? []))
 const avatarInitials = computed(() => initialsFromLabel(props.userLabel, 'AD'))
+const navigationVisible = computed<boolean>(() => Boolean(props.showNavigation))
 
 const activePath = computed(() => route.name?.toString() ?? '')
 
@@ -110,9 +111,9 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="showNavigation !== false" class="sky-shell">
+  <div class="sky-shell" :class="{ 'sky-shell-no-navigation': !navigationVisible }">
     <a class="skip-link" href="#main-content">Aller au contenu principal</a>
-    <div id="side-nav" :class="{ 'toggle-active': sidebarOpen }">
+    <div v-if="navigationVisible" id="side-nav" :class="{ 'toggle-active': sidebarOpen }">
       <div class="main-menu">
         <div
           class="top-side text-center py-4"
@@ -137,7 +138,7 @@ onUnmounted(() => {
           </p>
         </div>
 
-        <ul>
+        <ul v-if="navigationVisible">
           <slot name="navigation" :close-sidebar="closeSidebar">
             <li v-for="item in roleNavItems" :key="item.id" :class="{ active: route.path === item.to }">
               <RouterLink :to="item.to" @click="closeSidebar"><i :class="item.icon" aria-hidden="true" />{{ item.label }}</RouterLink>
@@ -159,7 +160,7 @@ onUnmounted(() => {
     </div>
 
     <div id="main" :class="{ 'toggle-active': sidebarOpen }">
-      <div id="top-navbar" class="py-1" :class="{ 'toggle-active': sidebarOpen }">
+      <div v-if="navigationVisible" id="top-navbar" class="py-1" :class="{ 'toggle-active': sidebarOpen }">
         <div class="container-fluid px-3">
           <div class="nav-wrapper">
             <button
@@ -189,7 +190,7 @@ onUnmounted(() => {
               </button>
             </form>
 
-            <div class="dropdown sky-profile-dropdown ms-auto">
+            <div v-if="navigationVisible" class="dropdown sky-profile-dropdown ms-auto">
               <button
                 type="button"
                 class="avatar border border-2"
@@ -224,6 +225,9 @@ onUnmounted(() => {
                 </div>
               </div>
             </div>
+            <div v-else class="avatar border border-2 ms-auto" aria-label="Session non connectée">
+              <span>{{ avatarInitials }}</span>
+            </div>
           </div>
         </div>
       </div>
@@ -233,7 +237,4 @@ onUnmounted(() => {
       </main>
     </div>
   </div>
-  <main v-else class="sky-auth-shell">
-    <slot />
-  </main>
 </template>

@@ -748,6 +748,7 @@ onMounted(async () => {
       <DepartmentWorkflowHub
         v-model:active-module="activeWorkflowModule"
         :department-id="selectedDepartment"
+        :department-label="departmentLabel"
         @update:active-module="(mod) => { if (mod) selectWorkflowModule(mod) }"
       />
 

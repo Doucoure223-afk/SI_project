@@ -24,7 +24,7 @@
   --eni-info-bg: #e7f3f8;
   --primary: #f8d270;
   --sky-bg: var(--eni-bg);
-  --sky-sidebar-width: 300px;
+  --sky-sidebar-width: 285px;
   --sky-topbar-height: 65px;
   --bs-primary: var(--eni-navy);
 }
@@ -528,23 +528,12 @@ a:hover {
 
 /* ========== Login institutionnel ENI-ABT ========== */
 .sky-login-page {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 2rem 1rem;
-}
-
-.sky-login-page {
   min-height: calc(100vh - var(--sky-topbar-height) - 2rem);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 1.5rem 1rem;
-  border-radius: var(--eni-radius);
-  background:
-    radial-gradient(circle at top right, rgba(201, 154, 46, 0.09), transparent 45%),
-    linear-gradient(180deg, #f5f7fb 0%, #e9eff7 100%);
+  background: transparent;
 }
 
 .eni-auth-card-wrap {
@@ -663,6 +652,12 @@ a:hover {
 .sky-login-page .login-brand img {
   max-width: 140px;
   height: auto;
+}
+
+@media (min-width: 1151px) {
+  .sky-login-page .login-brand {
+    display: none;
+  }
 }
 
 @media (max-width: 900px) {
@@ -1546,7 +1541,7 @@ body:has(#department-dashboard) #side-nav ul li a { min-height: 58px; padding: .
 body:has(#department-dashboard) #side-nav ul li.active a, body:has(#department-dashboard) #side-nav ul li a.router-link-active { background: #0d6efd; color: #fff; box-shadow: none; }
 body:has(#department-dashboard) #side-nav ul li a:hover { color: #0d6efd; background: #006fff1a; transform: none; }
 body:has(#department-dashboard) #side-nav .top-side { min-height: 136px; padding: 1rem 1.1rem .6rem; background-color: #fff; }
-body:has(#department-dashboard) #side-nav .brand-link img { width: 150px; background: transparent; padding: 0; border-radius: 0; }
+body:has(#department-dashboard) #side-nav .brand-link img { width: 110px; background: transparent; padding: 0; border-radius: 0; }
 body:has(#department-dashboard) #side-nav .role-badge { margin-top: .25rem; padding: .12rem .4rem; border: 0; border-radius: 2px; background: #6c757d; font-size: 14px; font-weight: 400; }
 body:has(#department-dashboard) #side-nav ul li a i { display: inline-grid; width: 34px; height: 34px; flex: 0 0 34px; place-items: center; margin-right: 9px; border-radius: 50%; background: #e7e7e7; color: #777; }
 body:has(#department-dashboard) #side-nav ul li.active a i { background: #0863e8; color: #fff; }
@@ -1596,3 +1591,516 @@ body:has(#department-dashboard.dashboard-heading-active) nav[aria-label='breadcr
 .donut-legend { display: flex; min-height: 38px; flex-wrap: wrap; align-items: flex-start; justify-content: center; gap: 6px 10px; margin: 0 0 12px; color: #666; font-size: 11px; }.donut-legend > span { display: inline-flex; align-items: center; gap: 5px; }.donut-legend i { width: 12px; height: 12px; }
 @media (max-width: 1100px) { .department-kpi-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media (max-width: 700px) { .department-chart-grid,.department-demographics-grid { grid-template-columns: 1fr; gap: 12px; }.department-kpi-grid { gap: 9px; }.department-kpi-card { min-height: 86px; grid-template-columns: 52px 1px minmax(0,1fr); column-gap: 8px; padding: 8px; }.department-kpi-icon { width: 52px; height: 52px; font-size: 15px; }.department-kpi-icon::before { width: 40px; height: 40px; }.department-kpi-divider { height: 50px; }.department-kpi-copy { font-size: 10px; }.department-kpi-copy strong { font-size: 21px; }.department-chart-grid .dashboard-chart-panel { min-height: 300px; padding: 16px; }.demographic-card { min-height: 190px; }.donut-chart { width: min(100%,140px); } }
+
+/* Shared SkyLearn presentation for every portal and every route. */
+body:has(.sky-shell) {
+  background: #f3f2f2;
+  color: #17212b;
+  font-family: 'Rubik', sans-serif;
+}
+
+body:has(.sky-shell) #side-nav {
+  background: #fff;
+  box-shadow: 2px 0 8px rgba(0, 0, 0, 0.14);
+}
+
+body:has(.sky-shell) #side-nav .top-side {
+  min-height: 136px;
+  padding: 1rem 1rem 0.6rem;
+  background-color: #fff;
+}
+
+body:has(.sky-shell) #side-nav .brand-link img {
+  width: 110px;
+  max-height: 100px;
+  background: transparent;
+  border-radius: 0;
+  padding: 0;
+}
+
+body:has(.sky-shell) #side-nav .role-badge {
+  margin-top: 0.25rem;
+  padding: 0.12rem 0.4rem;
+  border: 0;
+  border-radius: 2px;
+  background: #6c757d;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+body:has(.sky-shell) #side-nav ul li a {
+  min-height: 58px;
+  padding: 0.7rem 1rem;
+  border-radius: 0 2em 2em 0;
+  color: #666;
+  font-size: 16px;
+  font-weight: 400;
+  transform: none;
+}
+
+body:has(.sky-shell) #side-nav ul li a i {
+  display: inline-grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  margin-right: 9px;
+  border-radius: 50%;
+  background: #e7e7e7;
+  color: #777;
+}
+
+body:has(.sky-shell) #side-nav ul li.active > a,
+body:has(.sky-shell) #side-nav ul li a.router-link-active {
+  background: #0d6efd;
+  color: #fff;
+  box-shadow: none;
+}
+
+body:has(.sky-shell) #side-nav ul li.active > a i,
+body:has(.sky-shell) #side-nav ul li a.router-link-active i {
+  background: #0863e8;
+  color: #fff;
+}
+
+body:has(.sky-shell) #side-nav ul li a:hover {
+  background: #006fff1a;
+  color: #0d6efd;
+  transform: none;
+}
+
+body:has(.sky-shell) #side-nav .sky-nav-group-toggle {
+  min-height: 58px;
+  padding: 0.7rem 1rem;
+  border-radius: 0 2em 2em 0;
+  color: #666;
+  font-size: 16px;
+  font-weight: 400;
+}
+
+body:has(.sky-shell) #side-nav .sky-nav-group-toggle > span {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+body:has(.sky-shell) #side-nav .sky-nav-group-toggle > span > i {
+  display: inline-grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  margin-right: 9px;
+  border-radius: 50%;
+  background: #e7e7e7;
+  color: #777;
+}
+
+body:has(.sky-shell) #side-nav .sky-nav-group-toggle.is-active {
+  background: #0d6efd;
+  color: #fff;
+}
+
+body:has(.sky-shell) #side-nav .sky-nav-group-toggle.is-active > span > i {
+  background: #0863e8;
+  color: #fff;
+}
+
+body:has(.sky-shell) #side-nav .sky-nav-submenu {
+  margin-left: 1rem;
+  border-left-color: #d7d7d7;
+  background: #fafafa;
+}
+
+body:has(.sky-shell) #top-navbar {
+  min-height: 56px;
+  padding-block: 0.3rem;
+  border-bottom: 1px solid #ddd;
+  background: #f5f5f5;
+  box-shadow: 0 2px 5px #0002;
+  backdrop-filter: none;
+}
+
+body:has(.sky-shell) #top-navbar .form-header {
+  width: min(58vw, 960px);
+  max-width: 960px;
+  margin-inline: auto;
+}
+
+body:has(.sky-shell) #top-navbar .form-header .form-control {
+  height: 48px;
+  border-color: #ddd;
+  border-radius: 6px 0 0 6px;
+  font-size: 16px;
+}
+
+body:has(.sky-shell) #top-navbar .form-header .btn {
+  min-width: 60px;
+  border-radius: 0 5px 5px 0;
+  background: #202428;
+}
+
+body:has(.sky-shell) #top-navbar .toggle-btn {
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 50%;
+  background: #e7e7e7;
+  color: #222;
+}
+
+body:has(.sky-shell) #main-content {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 1rem 0.75rem 2rem;
+  background: #f3f2f2;
+  font-family: 'Rubik', sans-serif;
+}
+
+body:has(.sky-shell) #main-content > .breadcrumb {
+  margin-bottom: 0.75rem;
+  font-size: 0.88rem;
+}
+
+body:has(.sky-shell) #main-content h1.title-1 {
+  margin-bottom: 0.75rem;
+  color: #17212b;
+  font-size: 1.5rem;
+  font-weight: 400;
+}
+
+body:has(.sky-shell) .sky-panel {
+  border: 1px solid #e1e1e1;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: none;
+  height: auto;
+}
+
+body:has(.sky-shell) .sky-panel > h2:first-child,
+body:has(.sky-shell) .sky-panel > h5:first-child {
+  color: #173a61;
+  font-size: 1.15rem;
+  font-weight: 400;
+}
+
+body:has(.sky-shell) .sky-table {
+  border-color: #ddd;
+  border-radius: 4px;
+}
+
+body:has(.sky-shell) .sky-table thead th {
+  background: #f1f1f1;
+  color: #17212b;
+  font-size: 0.82rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+body:has(.sky-shell) .sky-table tbody td {
+  color: #263746;
+  font-size: 0.88rem;
+}
+
+body:has(.sky-shell) .eni-kpi-card {
+  border: 0;
+  border-radius: 4px;
+  background: #fff;
+  box-shadow: none;
+  transform: none;
+}
+
+body:has(.sky-shell) .eni-kpi-card:hover {
+  box-shadow: none;
+  transform: none;
+}
+
+body:has(.sky-shell) .eni-kpi-label {
+  color: #4d5965;
+  font-size: 0.82rem;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+body:has(.sky-shell) .eni-kpi-value {
+  color: #17212b;
+  font-size: 1.8rem;
+  font-weight: 400;
+}
+
+body:has(.sky-shell) .eni-section-tabs {
+  position: static;
+  border: 0;
+  border-bottom: 1px solid #ddd;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+body:has(.sky-shell) .eni-section-tab.is-active {
+  border-color: #0d6efd;
+  border-radius: 4px 4px 0 0;
+  background: #0d6efd;
+  color: #fff;
+}
+
+body:has(.sky-shell) .eni-subfilter-pill.is-active {
+  border-color: #0d6efd;
+  background: #0d6efd;
+}
+
+body:has(.sky-shell) .btn-primary {
+  border-color: #0d6efd;
+  background-color: #0d6efd;
+}
+
+.sky-shell-no-navigation #main {
+  padding-left: 0;
+  padding-bottom: 0;
+}
+
+body:has(.sky-shell-no-navigation) .sky-login-page {
+  min-height: calc(100vh - 3rem);
+}
+
+.teacher-empty-state {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  margin-top: 0.75rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid #dce4ec;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #263746;
+}
+
+.teacher-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0 0 16px;
+}
+
+.teacher-summary-card {
+  display: flex;
+  min-height: 88px;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid #e1e1e1;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.teacher-summary-icon {
+  display: inline-grid;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 17px;
+}
+
+.teacher-summary-icon.is-teal { background: #d8f1f1; color: #36b9b9; }
+.teacher-summary-icon.is-gold { background: #fff0cf; color: #f4ae34; }
+.teacher-summary-icon.is-pink { background: #ffe0ef; color: #f23d9a; }
+.teacher-summary-icon.is-purple { background: #f2dcff; color: #c43bea; }
+
+.teacher-summary-copy {
+  display: grid;
+  gap: 2px;
+  color: #536273;
+  font-size: 0.83rem;
+}
+
+.teacher-summary-copy strong {
+  color: #18212b;
+  font-size: 1.45rem;
+  font-weight: 500;
+  line-height: 1.1;
+}
+
+.teacher-section-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.teacher-section-heading--second {
+  margin-top: 20px;
+}
+
+.teacher-section-heading h2 {
+  margin: 0 0 3px;
+}
+
+.teacher-section-heading p {
+  margin: 0;
+  color: #6b7280;
+  font-size: 0.84rem;
+}
+
+.teacher-count-badge {
+  flex: 0 0 auto;
+  padding: 4px 9px;
+  border: 1px solid #e0e4e8;
+  border-radius: 4px;
+  background: #f8f9fa;
+  color: #52606d;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.teacher-step-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 4px 0 14px;
+  color: #52606d;
+  font-size: 0.82rem;
+}
+
+.teacher-step-summary span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.teacher-step-summary span strong {
+  display: inline-grid;
+  width: 23px;
+  height: 23px;
+  place-items: center;
+  border-radius: 50%;
+  background: #0d6efd;
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
+.teacher-step-summary > i {
+  color: #a0a8b0;
+  font-size: 0.7rem;
+}
+
+.teacher-mode-switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid #e1e1e1;
+  border-radius: 6px;
+  background: #f6f6f6;
+}
+
+.teacher-mode-button {
+  padding: 7px 11px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #536273;
+  font-size: 0.83rem;
+}
+
+.teacher-mode-button:hover {
+  color: #0d6efd;
+}
+
+.teacher-mode-button.is-active {
+  border-color: #0d6efd;
+  background: #0d6efd;
+  color: #fff;
+}
+
+.teacher-empty-state > i {
+  display: inline-grid;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  place-items: center;
+  border-radius: 50%;
+  background: #e6f0ff;
+  color: #0d6efd;
+}
+
+.teacher-empty-state strong {
+  display: block;
+  font-size: 0.95rem;
+  font-weight: 500;
+}
+
+.teacher-empty-state p {
+  margin: 0.2rem 0 0;
+  color: #6b7280;
+  font-size: 0.85rem;
+}
+
+.teacher-empty-state .btn {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+@media (max-width: 767px) {
+  body:has(.sky-shell) #main-content {
+    padding: 0.9rem 0.65rem 1.5rem;
+  }
+
+  body:has(.sky-shell) #top-navbar .form-header {
+    width: auto;
+    max-width: none;
+    flex: 1;
+  }
+
+  .teacher-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .teacher-summary-card {
+    min-height: 74px;
+    gap: 9px;
+    padding: 10px;
+  }
+
+  .teacher-summary-icon {
+    width: 36px;
+    height: 36px;
+    flex-basis: 36px;
+    font-size: 14px;
+  }
+
+  .teacher-summary-copy {
+    font-size: 0.72rem;
+  }
+
+  .teacher-summary-copy strong {
+    font-size: 1.2rem;
+  }
+
+  .teacher-section-heading {
+    align-items: flex-start;
+  }
+
+  .teacher-empty-state {
+    flex-wrap: wrap;
+    padding: 0.85rem;
+  }
+
+  .teacher-empty-state .btn {
+    margin-left: 54px;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1040px) {
+  .teacher-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -4,17 +4,21 @@ import DepartmentWorkflowHub from '../DepartmentWorkflowHub.vue'
 
 const fetchMock = vi.fn<typeof fetch>()
 
-function response(body: unknown): Response {
-  return { ok: true, status: 200, json: async () => body, text: async () => '' } as Response
+function response(body: unknown, status = 200): Response {
+  return { ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) } as Response
 }
 
-function mockWorkflowApi() {
+function mockWorkflowApi(failRequests = false) {
   fetchMock.mockImplementation(async (input) => {
     const url = String(input)
+    if (failRequests && url.endsWith('/demandes')) return response({ message: 'Service indisponible' }, 500)
     if (url.endsWith('/workflows/references')) {
       return response({
         academicYears: [{ id: 'year-1', label: '2026-2027' }],
-        evaluationTypes: [{ id: 'type-1', code: 'CC', label: 'Contrôle continu' }],
+        evaluationTypes: [
+          { id: 'type-1', code: 'CC', categorie: 'CONTROLE_CONTINU', label: 'Contrôle continu' },
+          { id: 'type-2', code: 'EX', categorie: 'EXAMEN', label: 'Examen' },
+        ],
         teachingAssignments: [{ id: 'assignment-1', course_code: 'EC-1', course_label: 'Cours', teacher: 'Enseignant' }],
       })
     }
@@ -29,6 +33,7 @@ function mockWorkflowApi() {
     }
     if (url.endsWith('/seances')) return response([])
     if (url.endsWith('/demandes')) return response([])
+    if (url.includes('/rapports/archives')) return response([])
     if (url.endsWith('/rapports')) {
       return response({
         generatedAt: '2026-12-09T12:00:00Z',
@@ -104,7 +109,7 @@ describe('DepartmentWorkflowHub', () => {
     const wrapper = mount(DepartmentWorkflowHub, { props: { departmentId: 'dept-1', activeModule: null } })
     await flushPromises()
 
-    expect(fetchMock).toHaveBeenCalledTimes(15)
+    expect(fetchMock).toHaveBeenCalledTimes(14)
     expect(wrapper.find('.workflow-content').exists()).toBe(false)
     await wrapper.setProps({ activeModule: 'campaigns' })
 
@@ -114,7 +119,12 @@ describe('DepartmentWorkflowHub', () => {
 
     await wrapper.setProps({ activeModule: 'evaluations' })
     expect(wrapper.text()).toContain('Préparer une évaluation')
-    expect(wrapper.text()).toContain('Autoriser une correction temporaire')
+    expect(wrapper.text()).toContain('Autoriser une correction')
+    expect(wrapper.find('details[open]').exists()).toBe(false)
+    const sessionSelect = wrapper.findAll('select').find((select) => select.text().includes('Exceptionnelle'))!
+    await sessionSelect.setValue('RATTRAPAGE')
+    const typeSelect = wrapper.findAll('select').find((select) => select.text().includes('Examen'))!
+    expect(typeSelect.findAll('option').map((option) => option.text())).toEqual(['Choisir un type', 'Examen'])
 
     await wrapper.setProps({ activeModule: 'grades' })
     await flushPromises()
@@ -151,8 +161,8 @@ describe('DepartmentWorkflowHub', () => {
     expect(wrapper.text()).toContain('Aucune réclamation enregistrée.')
 
     await wrapper.setProps({ activeModule: 'retakes' })
-    expect(wrapper.text()).toContain('Programmer une session de rattrapage')
-    expect(wrapper.text()).toContain('Sessions de rattrapage programmées')
+    expect(wrapper.text()).toContain('Programmer une session')
+    expect(wrapper.text()).toContain('Sessions programmées')
   })
 
   it('shows live report metrics from the department API', async () => {
@@ -165,5 +175,16 @@ describe('DepartmentWorkflowHub', () => {
     expect(wrapper.text()).toContain('Réussite aux délibérations')
     expect(wrapper.text()).toContain('Avancement des évaluations et notes par cours')
     expect(wrapper.text()).toContain('Exporter CSV')
+  })
+
+  it('keeps the report page available when an unrelated workflow endpoint fails', async () => {
+    vi.stubGlobal('fetch', fetchMock)
+    mockWorkflowApi(true)
+    const wrapper = mount(DepartmentWorkflowHub, { props: { departmentId: 'dept-1', activeModule: 'reports' } })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Complétion des notes validées')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Chargement incomplet')
   })
 })

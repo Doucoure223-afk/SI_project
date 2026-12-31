@@ -59,7 +59,7 @@ public class DepartmentWorkflowController {
         "academicYears", jdbc.queryForList(
             "select id, libelle as label from annee_academique order by date_debut desc"),
         "evaluationTypes", jdbc.queryForList(
-            "select id, code, libelle as label from type_evaluation where actif = true order by libelle"),
+            "select id, code, categorie, libelle as label from type_evaluation where actif = true order by libelle"),
         "teachingAssignments", jdbc.queryForList("""
             select ae.id, ec.code_ec as course_code, ec.intitule as course_label,
                    e.nom || ' ' || e.prenoms as teacher
@@ -1344,10 +1344,37 @@ public class DepartmentWorkflowController {
         where f.departement_id = ? and i.archive_le is null and i.statut in ('SOUMISE', 'A_CORRIGER')
         """, departmentId));
 
-    var academicYears = jdbc.queryForList(
-        "select id, libelle as label from annee_academique order by date_debut desc");
-    var semesters = jdbc.queryForList(
-        "select id, code, libelle as label from semestre order by ordre");
+    var academicYears = jdbc.queryForList("""
+        select aa.id, aa.libelle as label
+        from annee_academique aa
+        where exists (
+          select 1
+          from semestre s
+          join unite_enseignement unite on unite.semestre_id = s.id
+          join programme_ue pu on pu.ue_id = unite.id
+          join programme_pedagogique p on p.id = pu.programme_id and p.statut = 'ACTIF'
+          join filiere f on f.id = p.filiere_id
+          where s.annee_id = aa.id and f.departement_id = ?
+        ) or exists (
+          select 1 from deliberation d where d.annee_id = aa.id and d.departement_id = ?
+        )
+        order by aa.date_debut desc
+        """, departmentId, departmentId);
+    var semesters = jdbc.queryForList("""
+        select distinct s.id, s.code, s.libelle as label, s.ordre
+        from semestre s
+        where exists (
+          select 1
+          from unite_enseignement unite
+          join programme_ue pu on pu.ue_id = unite.id
+          join programme_pedagogique p on p.id = pu.programme_id and p.statut = 'ACTIF'
+          join filiere f on f.id = p.filiere_id
+          where unite.semestre_id = s.id and f.departement_id = ?
+        ) or exists (
+          select 1 from deliberation d where d.semestre_id = s.id and d.departement_id = ?
+        )
+        order by s.ordre
+        """, departmentId, departmentId);
     var filieres = jdbc.queryForList(
         "select id, code, libelle as label from filiere where departement_id = ? order by libelle",
         departmentId);
@@ -1363,7 +1390,7 @@ public class DepartmentWorkflowController {
                f.code as filiere_code,
                s.libelle as semester_label,
                count(distinct ev.id) as evaluations_count,
-               count(distinct ie.id) * greatest(count(distinct ev.id), 1) as expected_grades,
+               count(distinct ie.id) * count(distinct ev.id) as expected_grades,
                count(distinct case when n.id is not null and n.statut_note <> 'REJETEE' then n.id end) as entered_grades,
                count(distinct case when n.statut_note = 'VALIDEE' then n.id end) as validated_grades
         from affectation_enseignement ae
@@ -1376,15 +1403,17 @@ public class DepartmentWorkflowController {
         join filiere f on f.id = p.filiere_id
         left join semestre s on s.id = unite.semestre_id
         left join evaluation ev on ev.affectation_id = ae.id
-        left join inscription_ec ie on ie.ue_element_id = ue.id and ie.statut in ('INSCRIT', 'INSCRITE', 'VALIDEE')
-        left join inscription_pedagogique ip on ip.id = ie.inscription_id and ip.statut = 'VALIDEE'
+        left join inscription_pedagogique ip on ip.programme_id = p.id and ip.statut = 'VALIDEE'
+        left join promotion pr on pr.id = ip.promotion_id
         """);
     var progressParams = new ArrayList<Object>();
     if (academicYearId != null) {
-      progressSql.append(" and ip.annee_id = ? ");
+      progressSql.append(" and pr.annee_id = ? ");
       progressParams.add(academicYearId);
     }
     progressSql.append("""
+        left join inscription_ec ie on ie.inscription_id = ip.id
+          and ie.ue_element_id = ue.id and ie.statut in ('INSCRIT', 'INSCRITE', 'VALIDEE')
         left join note n on n.evaluation_id = ev.id and n.inscription_ec_id = ie.id and n.composante_id is null
         where f.departement_id = ?
           and ae.statut = 'ACTIVE'
@@ -1437,6 +1466,9 @@ public class DepartmentWorkflowController {
         join annee_academique aa on aa.id = d.annee_id
         left join semestre s on s.id = d.semestre_id
         left join decision_deliberation dd on dd.deliberation_id = d.id
+        left join inscription_pedagogique ip on ip.id = dd.inscription_id
+        left join programme_pedagogique p on p.id = ip.programme_id
+        left join filiere f on f.id = p.filiere_id
         where d.departement_id = ?
         """);
     var delibParams = new ArrayList<Object>();
@@ -1448,6 +1480,10 @@ public class DepartmentWorkflowController {
     if (semesterId != null) {
       delibSql.append(" and d.semestre_id = ? ");
       delibParams.add(semesterId);
+    }
+    if (filiereId != null) {
+      delibSql.append(" and (f.id = ? or dd.id is null) ");
+      delibParams.add(filiereId);
     }
     delibSql.append("""
         group by d.id, aa.libelle, s.libelle, d.type_session, d.statut, d.date_deliberation

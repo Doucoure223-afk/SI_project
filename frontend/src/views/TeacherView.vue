@@ -60,6 +60,7 @@ const matrixStudents = ref<{ inscription_ec_id: string; matricule: string; nom: 
 const matrixDrafts = reactive<Record<string, Record<string, number | null>>>({})
 const gradeRows = ref<TeacherGradeRow[]>([])
 const gradeSearch = ref('')
+const teacherSearch = ref('')
 const gradesDirty = ref(false)
 const gradeDrafts = reactive<Record<string, GradeDraft>>({})
 const TEACHER_VIEWS = ['cours', 'planning', 'notes', 'submissions', 'notifications'] as const
@@ -70,6 +71,13 @@ function readTeacherTabFromUrl(): TeacherSection {
   return TEACHER_VIEWS.includes(tab as TeacherSection) ? (tab as TeacherSection) : 'cours'
 }
 const view = ref<TeacherSection>(readTeacherTabFromUrl())
+const teacherSearchPlaceholder = computed(() => ({
+  cours: 'Rechercher un cours ou une classe…',
+  planning: 'Rechercher une séance, un cours ou une salle…',
+  notes: 'Rechercher un cours, une évaluation ou un étudiant…',
+  submissions: 'Rechercher une soumission…',
+  notifications: 'Rechercher une notification…',
+})[view.value])
 const teacherViewTitle = computed(() => ({
   cours: 'Mes cours',
   planning: 'Emploi du temps',
@@ -79,6 +87,50 @@ const teacherViewTitle = computed(() => ({
 })[view.value])
 const notesMenuOpen = ref(view.value === 'notes' || view.value === 'submissions')
 const notifications = ref<Awaited<ReturnType<typeof teacherPortalApi.notifications>>>([])
+const teacherSummary = computed(() => [
+  { label: 'Cours actifs', value: courses.value.length, icon: 'fas fa-book-open', tone: 'teal' },
+  { label: 'Évaluations', value: evaluations.value.length, icon: 'fas fa-clipboard-list', tone: 'gold' },
+  { label: 'Évaluations ouvertes', value: evaluations.value.filter((evaluation) => evaluation.open_campaigns).length, icon: 'fas fa-pen', tone: 'pink' },
+  { label: 'Soumissions', value: submissions.value.length, icon: 'fas fa-paper-plane', tone: 'purple' },
+])
+const teacherSearchTerm = computed(() => teacherSearch.value.trim().toLocaleLowerCase('fr'))
+const selectedEvaluationStudentMatchesSearch = computed(() => {
+  if (!teacherSearchTerm.value || !selectedEvaluationId.value) return false
+  return gradeRows.value.some((row) =>
+    teacherSearchTerm.value.split(/\s+/).every((term) =>
+      `${row.matricule} ${row.nom} ${row.prenoms}`.toLocaleLowerCase('fr').includes(term),
+    ),
+  )
+})
+const visibleCourses = computed(() => {
+  if (!teacherSearchTerm.value) return courses.value
+  return courses.value.filter((course) =>
+    [course.course_code, course.course_label, course.class_code, course.class_label, course.department_label, course.program_code]
+      .join(' ').toLocaleLowerCase('fr').includes(teacherSearchTerm.value),
+  )
+})
+const visibleEvaluations = computed(() => {
+  if (!teacherSearchTerm.value) return evaluations.value
+  return evaluations.value.filter((evaluation) => {
+    const matchesEvaluation = [evaluation.course_code, evaluation.course_label, evaluation.class_code, evaluation.class_label, evaluation.libelle, evaluation.type_label, evaluation.session]
+      .join(' ').toLocaleLowerCase('fr').includes(teacherSearchTerm.value)
+    return matchesEvaluation || (evaluation.id === selectedEvaluationId.value && selectedEvaluationStudentMatchesSearch.value)
+  })
+})
+const visibleSchedule = computed(() => {
+  if (!teacherSearchTerm.value) return schedule.value
+  return schedule.value.filter((session) =>
+    [session.course_code, session.course, session.promotion, session.promotion_label, session.room_code, session.room]
+      .join(' ').toLocaleLowerCase('fr').includes(teacherSearchTerm.value),
+  )
+})
+const visibleSubmissions = computed(() => {
+  if (!teacherSearchTerm.value) return submissions.value
+  return submissions.value.filter((submission) =>
+    [submission.course_code, submission.evaluation, submission.statut, submission.commentaire_decision]
+      .join(' ').toLocaleLowerCase('fr').includes(teacherSearchTerm.value),
+  )
+})
 watch(view, (nextView) => {
   if (nextView === 'notes' || nextView === 'submissions') {
     notesMenuOpen.value = true
@@ -110,6 +162,23 @@ const courseEvaluationGroups = computed(() => {
   }
   return [...groups.values()]
 })
+const filteredMatrixStudents = computed(() => {
+  if (!teacherSearchTerm.value) return matrixStudents.value
+  return matrixStudents.value.filter((student) =>
+    `${student.matricule} ${student.nom} ${student.prenoms}`.toLocaleLowerCase('fr').includes(teacherSearchTerm.value),
+  )
+})
+const visibleCourseEvaluationGroups = computed(() => {
+  if (!teacherSearchTerm.value) return courseEvaluationGroups.value
+  return courseEvaluationGroups.value.filter((group) =>
+    `${group.label} ${group.evaluations.map((evaluation) => `${evaluation.course_label} ${evaluation.class_label} ${evaluation.libelle} ${evaluation.type_label}`).join(' ')}`
+      .toLocaleLowerCase('fr').includes(teacherSearchTerm.value)
+      || (group.key === selectedCourseGroupKey.value && filteredMatrixStudents.value.length > 0),
+  )
+})
+const selectedCourseGroupIsVisible = computed(() =>
+  visibleCourseEvaluationGroups.value.some((group) => group.key === selectedCourseGroupKey.value),
+)
 
 async function selectCourseGroup(groupKey: string) {
   selectedCourseGroupKey.value = groupKey
@@ -198,15 +267,18 @@ async function saveAndSubmitMatrix(submitAll: boolean) {
 }
 
 const filteredGradeRows = computed(() => {
-  const needle = gradeSearch.value.trim().toLocaleLowerCase('fr')
+  const needle = [gradeSearch.value, teacherSearchTerm.value].filter(Boolean).join(' ').toLocaleLowerCase('fr')
   if (!needle) return gradeRows.value
   return gradeRows.value.filter((row) =>
-    `${row.matricule} ${row.nom} ${row.prenoms}`.toLocaleLowerCase('fr').includes(needle),
+    needle.split(/\s+/).every((term) => `${row.matricule} ${row.nom} ${row.prenoms}`.toLocaleLowerCase('fr').includes(term)),
   )
 })
 
 const selectedEvaluation = computed(() =>
   evaluations.value.find((evaluation) => evaluation.id === selectedEvaluationId.value) ?? null,
+)
+const selectedEvaluationIsVisible = computed(() =>
+  visibleEvaluations.value.some((evaluation) => evaluation.id === selectedEvaluationId.value),
 )
 const activeAuthorization = computed(() =>
   authorizations.value.find((a) => a.active && a.evaluation_id === selectedEvaluation.value?.id) ?? null,
@@ -509,18 +581,19 @@ function disconnect() {
     :roles="['ENSEIGNANT']"
     :user-label="profile ? `${profile.prenoms} ${profile.nom}` : 'EN'"
     :user-subtitle="profile ? profile.code : 'Connexion requise'"
-    search-placeholder="Rechercher dans mon espace"
-    :show-search="false"
+    v-model:search-model="teacherSearch"
+    :search-placeholder="teacherSearchPlaceholder"
+    :show-search="view !== 'notifications'"
     :show-navigation="authenticated"
     logout-to="/enseignant"
     @logout="disconnect"
   >
     <template #navigation="{ closeSidebar }">
       <li :class="{ active: view === 'cours' }">
-        <a href="#teacher-courses" @click.prevent="view = 'cours'; closeSidebar()">Mes cours et évaluations</a>
+        <a href="#teacher-courses" @click.prevent="view = 'cours'; closeSidebar()"><i class="fas fa-book-open" aria-hidden="true" />Mes cours</a>
       </li>
       <li :class="{ active: view === 'planning' }">
-        <a href="#teacher-schedule" @click.prevent="view = 'planning'; closeSidebar()">Emploi du temps</a>
+        <a href="#teacher-schedule" @click.prevent="view = 'planning'; closeSidebar()"><i class="fas fa-calendar-alt" aria-hidden="true" />Emploi du temps</a>
       </li>
       <li>
         <button
@@ -536,22 +609,23 @@ function disconnect() {
         </button>
         <ul v-show="notesMenuOpen" id="teacher-notes-submenu" class="sky-nav-submenu">
           <li :class="{ active: view === 'notes' }">
-            <a href="#teacher-grades" @click.prevent="view = 'notes'; closeSidebar()">Saisie &amp; import de notes</a>
+            <a href="#teacher-grades" @click.prevent="view = 'notes'; closeSidebar()"><i class="fas fa-pen" aria-hidden="true" />Saisie des notes</a>
           </li>
           <li :class="{ active: view === 'submissions' }">
-            <a href="#teacher-submissions" @click.prevent="view = 'submissions'; closeSidebar()">Historique des soumissions</a>
+            <a href="#teacher-submissions" @click.prevent="view = 'submissions'; closeSidebar()"><i class="fas fa-history" aria-hidden="true" />Soumissions</a>
           </li>
         </ul>
       </li>
       <li :class="{ active: view === 'notifications' }">
         <a href="#teacher-notifications" @click.prevent="view = 'notifications'; closeSidebar()">
+          <i class="fas fa-bell" aria-hidden="true" />
           Notifications
           <span v-if="notifications.some((n) => n.statut !== 'LUE')" class="ms-1">
             ({{ notifications.filter((n) => n.statut !== 'LUE').length }})
           </span>
         </a>
       </li>
-      <li><RouterLink to="/">Espace départemental</RouterLink></li>
+      <li><RouterLink to="/"><i class="fas fa-building" aria-hidden="true" />Espace départemental</RouterLink></li>
     </template>
     <nav v-if="authenticated" aria-label="Fil d’Ariane">
       <ol class="breadcrumb">
@@ -614,13 +688,31 @@ function disconnect() {
       <p v-if="error" class="alert alert-danger py-2" role="alert">{{ error }}</p>
       <p v-if="notice" class="alert alert-success py-2" role="status">{{ notice }}</p>
 
+      <section class="teacher-summary-grid" aria-label="Résumé de l’espace enseignant">
+        <article v-for="metric in teacherSummary" :key="metric.label" class="teacher-summary-card">
+          <span class="teacher-summary-icon" :class="`is-${metric.tone}`" aria-hidden="true">
+            <i :class="metric.icon" />
+          </span>
+          <div class="teacher-summary-copy">
+            <span>{{ metric.label }}</span>
+            <strong>{{ metric.value }}</strong>
+          </div>
+        </article>
+      </section>
+
       <section v-if="view === 'cours'" id="teacher-courses" class="sky-panel">
-        <h2 class="h5">Mes affectations actives</h2>
+        <div class="teacher-section-heading">
+          <div>
+            <h2 class="h5">Affectations actives</h2>
+            <p>Les cours et groupes qui vous sont attribués.</p>
+          </div>
+          <span class="teacher-count-badge">{{ visibleCourses.length }} cours</span>
+        </div>
         <div class="table-responsive">
           <table class="sky-table table table-sm">
-            <thead><tr><th>Cours</th><th>Classe / programme</th><th>Département</th><th>Rôle</th><th>Étudiants inscrits</th><th>Inscrits</th></tr></thead>
+            <thead><tr><th>Cours</th><th>Classe / programme</th><th>Département</th><th>Rôle</th><th>Effectif</th><th>Liste</th></tr></thead>
             <tbody>
-              <tr v-for="course in courses" :key="course.assignment_id">
+              <tr v-for="course in visibleCourses" :key="course.assignment_id">
                 <td>{{ course.course_code }} · {{ course.course_label }}</td>
                 <td>{{ course.class_code }} · {{ course.class_label }} / {{ course.program_code }}</td>
                 <td>{{ course.department_label }}</td>
@@ -630,7 +722,7 @@ function disconnect() {
                   <button class="btn btn-sm btn-outline-primary" type="button" @click="openCourseRoster(course)">Voir inscrits</button>
                 </td>
               </tr>
-              <tr v-if="!courses.length"><td colspan="6" class="text-center text-muted">Aucune affectation active.</td></tr>
+              <tr v-if="!visibleCourses.length"><td colspan="6" class="text-center text-muted">{{ teacherSearch ? 'Aucun cours ne correspond à la recherche.' : 'Aucune affectation active.' }}</td></tr>
             </tbody>
           </table>
         </div>
@@ -654,12 +746,18 @@ function disconnect() {
           </div>
           <p v-else class="small text-muted mb-0">Aucun étudiant inscrit activement à cet EC.</p>
         </div>
-        <h2 class="h5 mt-4">Évaluations</h2>
+        <div class="teacher-section-heading teacher-section-heading--second">
+          <div>
+            <h2 class="h5">Évaluations affectées</h2>
+            <p>Les évaluations disponibles pour vos cours.</p>
+          </div>
+          <span class="teacher-count-badge">{{ visibleEvaluations.length }} évaluation(s)</span>
+        </div>
         <div class="table-responsive">
           <table class="sky-table table table-sm">
             <thead><tr><th>Cours</th><th>Évaluation</th><th>Type</th><th>Date</th><th>Notes saisies / inscrits</th><th>Campagne</th></tr></thead>
             <tbody>
-              <tr v-for="evaluation in evaluations" :key="evaluation.id">
+              <tr v-for="evaluation in visibleEvaluations" :key="evaluation.id">
                 <td>{{ evaluation.course_code }} · {{ evaluation.class_code }}</td>
                 <td>{{ evaluation.libelle }}</td>
                 <td>{{ evaluation.type_label }} · {{ evaluation.session }}</td>
@@ -667,73 +765,104 @@ function disconnect() {
                 <td>{{ evaluation.graded_students }} / {{ evaluation.enrolled_students }}</td>
                 <td>{{ evaluation.open_campaigns ? 'Ouverte' : 'Fermée' }}</td>
               </tr>
-              <tr v-if="!evaluations.length"><td colspan="6" class="text-center text-muted">Aucune évaluation affectée.</td></tr>
+              <tr v-if="!visibleEvaluations.length"><td colspan="6" class="text-center text-muted">{{ teacherSearch ? 'Aucune évaluation ne correspond à la recherche.' : 'Aucune évaluation affectée.' }}</td></tr>
             </tbody>
           </table>
         </div>
       </section>
 
       <section v-else-if="view === 'planning'" id="teacher-schedule" class="sky-panel">
-        <p class="small text-muted">Les séances annulées sont masquées.</p>
+        <div class="teacher-section-heading">
+          <div>
+            <h2 class="h5">Séances prévues</h2>
+            <p>Les séances annulées ne sont pas affichées.</p>
+          </div>
+          <span class="teacher-count-badge">{{ visibleSchedule.length }} séance(s)</span>
+        </div>
         <div class="table-responsive">
           <table class="sky-table table table-sm">
             <thead><tr><th>Date</th><th>Heures</th><th>Cours</th><th>Promotion</th><th>Salle</th><th>État</th></tr></thead>
             <tbody>
-              <tr v-for="session in schedule" :key="session.id">
+              <tr v-for="session in visibleSchedule" :key="session.id">
                 <td class="text-nowrap">{{ formatDateFr(session.date_seance) }}</td>
                 <td class="text-nowrap">{{ formatTimeShort(session.heure_debut) }} – {{ formatTimeShort(session.heure_fin) }}</td>
                 <td>{{ session.course_code }} · {{ session.course }}</td><td>{{ session.promotion }} · {{ session.promotion_label }}</td>
                 <td>{{ session.room_code }} · {{ session.room }}</td><td><StatusBadge :status="session.statut" /></td>
               </tr>
-              <tr v-if="!schedule.length"><td colspan="6" class="text-center text-muted">Aucune séance planifiée sur la période.</td></tr>
+              <tr v-if="!visibleSchedule.length"><td colspan="6" class="text-center text-muted">{{ teacherSearch ? 'Aucune séance ne correspond à la recherche.' : 'Aucune séance planifiée sur la période.' }}</td></tr>
             </tbody>
           </table>
         </div>
       </section>
 
       <section v-else-if="view === 'notes'" id="teacher-grades" class="sky-panel">
-        <div class="eni-step-strip" aria-label="Étapes de gestion des notes">
-          <span class="eni-step-pill" :class="courses.length ? 'is-done' : 'is-current'">1. Cours ({{ courses.length }})</span>
-          <span class="eni-step-pill" :class="selectedEvaluation ? 'is-done' : 'is-current'">2. Évaluation</span>
-          <span class="eni-step-pill" :class="selectedEvaluation ? 'is-current' : ''">3. Modèle / Saisie</span>
-          <span class="eni-step-pill" :class="importPreview && !importPreview.blockingErrors.length ? 'is-done' : ''">4. Contrôle du fichier</span>
-          <span class="eni-step-pill" :class="submissions.length ? 'is-done' : ''">5. Soumission ({{ submissions.length }})</span>
+        <div class="teacher-section-heading">
+          <div>
+            <h2 class="h5">Évaluations à saisir</h2>
+            <p>Notes sur 20, avec deux décimales maximum.</p>
+          </div>
+          <span class="teacher-count-badge">{{ visibleEvaluations.length }} évaluation(s)</span>
         </div>
-        <p class="small text-muted">Notes sur 20, deux décimales maximum. Saisie et soumission possibles tant que l’accès est ouvert.</p>
-        <div class="eni-subfilter-pills mb-3" role="group" aria-label="Mode de saisie des notes">
+
+        <div v-if="!evaluations.length" class="teacher-empty-state" role="status">
+          <i class="fas fa-clipboard-list" aria-hidden="true" />
+          <div>
+            <strong>Aucune évaluation n’est affectée à vos cours.</strong>
+            <p>Les évaluations apparaîtront ici dès qu’elles seront créées et affectées par le département.</p>
+          </div>
+          <button class="btn btn-outline-primary btn-sm" type="button" @click="view = 'cours'">Voir mes cours</button>
+        </div>
+
+        <template v-else>
+        <div class="teacher-step-summary" aria-label="Parcours de saisie des notes">
+          <span><strong>1</strong> Choisir une évaluation</span>
+          <i class="fas fa-chevron-right" aria-hidden="true" />
+          <span><strong>2</strong> Saisir les notes</span>
+          <i class="fas fa-chevron-right" aria-hidden="true" />
+          <span><strong>3</strong> Soumettre au département</span>
+        </div>
+        <div class="teacher-mode-switch mb-3" role="group" aria-label="Mode de saisie des notes">
           <button
             type="button"
-            class="eni-subfilter-pill"
+            class="teacher-mode-button"
             :class="{ 'is-active': gradeEntryMode === 'matrix' }"
             @click="gradeEntryMode = 'matrix'"
           >
-            Grille complète du cours (TP · Devoir · Examen)
+            Grille groupée
           </button>
           <button
             type="button"
-            class="eni-subfilter-pill"
+            class="teacher-mode-button"
             :class="{ 'is-active': gradeEntryMode === 'single' }"
             @click="gradeEntryMode = 'single'"
           >
-            Saisie par évaluation / Import CSV
+            Par évaluation ou CSV
           </button>
         </div>
 
         <template v-if="gradeEntryMode === 'matrix'">
-          <label class="form-label" for="teacher-course-group">Cours et session</label>
+          <label v-if="visibleCourseEvaluationGroups.length" class="form-label" for="teacher-course-group">Cours et session</label>
           <select
+            v-if="visibleCourseEvaluationGroups.length"
             id="teacher-course-group"
             class="form-select mb-3"
             :value="selectedCourseGroupKey"
             @change="selectCourseGroup(($event.target as HTMLSelectElement).value)"
           >
             <option value="">Choisir un cours</option>
-            <option v-for="group in courseEvaluationGroups" :key="group.key" :value="group.key">
+            <option v-for="group in visibleCourseEvaluationGroups" :key="group.key" :value="group.key">
               {{ group.label }} — {{ group.evaluations.map((e) => e.type_label).join(' + ') }}
             </option>
           </select>
+          <div v-if="!visibleCourseEvaluationGroups.length" class="teacher-empty-state" role="status">
+            <i class="fas fa-table" aria-hidden="true" />
+            <div>
+              <strong>{{ teacherSearch ? 'Aucun cours ne correspond à la recherche.' : 'Aucune grille complète disponible.' }}</strong>
+              <p>{{ teacherSearch ? 'Modifiez votre recherche.' : 'Utilisez la saisie par évaluation pour saisir les notes disponibles.' }}</p>
+            </div>
+          </div>
           <p v-if="matrixLoading" class="small text-muted">Chargement de la grille…</p>
-          <div v-else-if="matrixEvaluations.length" class="table-responsive">
+          <div v-else-if="matrixEvaluations.length && selectedCourseGroupIsVisible" class="table-responsive">
             <table class="sky-table table table-sm align-middle">
               <thead>
                 <tr>
@@ -747,7 +876,7 @@ function disconnect() {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="st in matrixStudents" :key="st.inscription_ec_id">
+                <tr v-for="st in filteredMatrixStudents" :key="st.inscription_ec_id">
                   <td class="text-nowrap">
                     <div class="fw-semibold">{{ st.nom }} {{ st.prenoms }}</div>
                     <div class="small text-muted">{{ st.matricule }}</div>
@@ -764,7 +893,7 @@ function disconnect() {
                     />
                   </td>
                 </tr>
-                <tr v-if="!matrixStudents.length">
+                <tr v-if="!filteredMatrixStudents.length">
                   <td :colspan="matrixEvaluations.length + 1" class="text-center text-muted">Aucun étudiant inscrit.</td>
                 </tr>
               </tbody>
@@ -781,15 +910,23 @@ function disconnect() {
         </template>
 
         <template v-else>
-        <label class="form-label" for="teacher-evaluation">Évaluation affectée</label>
-        <select id="teacher-evaluation" class="form-select mb-3" :value="selectedEvaluationId" @change="selectEvaluation(($event.target as HTMLSelectElement).value)">
+        <div v-if="!visibleEvaluations.length" class="teacher-empty-state" role="status">
+          <i class="fas fa-clipboard-list" aria-hidden="true" />
+          <div>
+            <strong>{{ teacherSearch ? 'Aucun résultat pour cette recherche.' : 'Aucune évaluation disponible.' }}</strong>
+            <p>{{ teacherSearch ? 'Essayez un autre cours, une autre classe ou un autre étudiant.' : 'Les évaluations affectées à vos cours apparaîtront ici.' }}</p>
+          </div>
+        </div>
+        <template v-else>
+        <label class="form-label" for="teacher-evaluation">Évaluation</label>
+        <select id="teacher-evaluation" class="form-select mb-3" :value="selectedEvaluationIsVisible ? selectedEvaluationId : ''" @change="selectEvaluation(($event.target as HTMLSelectElement).value)">
           <option value="">Choisir un cours et une évaluation</option>
-          <option v-for="evaluation in evaluations" :key="evaluation.id" :value="evaluation.id">
+          <option v-for="evaluation in visibleEvaluations" :key="evaluation.id" :value="evaluation.id">
             {{ evaluation.course_code }} · {{ evaluation.class_code }} · {{ evaluation.libelle }} ({{ evaluation.session }}) — {{ evaluation.open_campaigns ? 'Ouverte' : 'Fermée' }} · {{ evaluation.graded_students }}/{{ evaluation.enrolled_students }}
           </option>
         </select>
 
-        <template v-if="selectedEvaluation">
+        <template v-if="selectedEvaluation && selectedEvaluationIsVisible">
           <p class="small" :class="selectedEvaluation.open_campaigns ? 'text-success' : 'text-warning'">
             {{ selectedEvaluation.open_campaigns ? 'Campagne ouverte : saisie et soumission autorisées.' : 'Campagne fermée : une autorisation temporaire du chef est nécessaire.' }}
           </p>
@@ -893,20 +1030,29 @@ function disconnect() {
           </div>
         </template>
         </template>
+        </template>
+        </template>
 
       </section>
 
       <section v-if="view === 'submissions'" id="teacher-submissions" class="sky-panel">
+        <div class="teacher-section-heading">
+          <div>
+            <h2 class="h5">Suivi des envois</h2>
+            <p>Suivez l’état des notes envoyées au département.</p>
+          </div>
+          <span class="teacher-count-badge">{{ visibleSubmissions.length }} soumission(s)</span>
+        </div>
         <div class="table-responsive">
           <table class="sky-table table table-sm">
             <thead><tr><th>Date</th><th>Cours / évaluation</th><th>Notes</th><th>État</th><th>Retour</th></tr></thead>
             <tbody>
-              <tr v-for="submission in submissions" :key="String(submission.id)">
+              <tr v-for="submission in visibleSubmissions" :key="String(submission.id)">
                 <td>{{ formatDateTime(String(submission.date_soumission)) }}</td>
                 <td>{{ submission.course_code }} · {{ submission.evaluation }}</td>
                 <td>{{ submission.lines }}</td><td><StatusBadge :status="String(submission.statut)" /></td><td>{{ submission.commentaire_decision || '—' }}</td>
               </tr>
-              <tr v-if="!submissions.length"><td colspan="5" class="text-center text-muted">Aucune soumission pour le moment.</td></tr>
+              <tr v-if="!visibleSubmissions.length"><td colspan="5" class="text-center text-muted">{{ teacherSearch ? 'Aucune soumission ne correspond à la recherche.' : 'Aucune soumission pour le moment.' }}</td></tr>
             </tbody>
           </table>
         </div>

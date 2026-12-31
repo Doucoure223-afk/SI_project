@@ -51,7 +51,7 @@ type ModuleKey =
   | 'archives'
   | 'notifications'
 
-const props = defineProps<{ departmentId: string; activeModule: ModuleKey | null }>()
+const props = defineProps<{ departmentId: string; departmentLabel?: string; activeModule: ModuleKey | null }>()
 const emit = defineEmits<{
   'update:activeModule': [value: ModuleKey | null]
 }>()
@@ -80,6 +80,9 @@ const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
 const notice = ref('')
+const workflowLoadErrors = reactive<Record<string, string>>({})
+const reportError = ref('')
+const archivedReportsError = ref('')
 watchFeedbackToast(error, 'error')
 watchFeedbackToast(notice, 'success')
 const gradePolicyOpen = ref(false)
@@ -229,6 +232,7 @@ const reportViewMode = ref<'current' | 'archives'>('current')
 const archivedReportsList = ref<ArchivedDepartmentReportSummary[]>([])
 const loadingArchivedReports = ref(false)
 const selectedArchivedReport = ref<ArchivedDepartmentReportDetail | null>(null)
+const failedArchivedReportSummary = ref<ArchivedDepartmentReportSummary | null>(null)
 const reportArchiveFilters = reactive<{
   academicYearId: string
   semesterId: string
@@ -248,6 +252,12 @@ const reportArchiveFilters = reactive<{
 })
 const displayedReport = computed<DepartmentReport | null>(() =>
   selectedArchivedReport.value ? selectedArchivedReport.value.report : report.value,
+)
+const reportExpectedGradeCount = computed(() =>
+  (displayedReport.value?.courseProgress ?? []).reduce((total, row) => total + (row.expected_grades ?? 0), 0),
+)
+const reportDeliberatedStudentCount = computed(() =>
+  (displayedReport.value?.deliberationsSummary ?? []).reduce((total, row) => total + (row.total_students ?? 0), 0),
 )
 const archivesData = ref<DepartmentArchivesResponse>({
   items: [],
@@ -282,6 +292,10 @@ const correctionOpen = reactive<Record<string, boolean>>({})
 const retakeSchedules = ref<RetakeSchedule[]>([])
 const retakeYearId = ref('')
 const retakeDate = ref('')
+const departmentRetakeYears = computed(() => {
+  const mappedYearIds = new Set(semesters.value.map((semester) => semester.annee_id))
+  return (references.value?.academicYears ?? []).filter((year) => mappedYearIds.has(year.id))
+})
 const requestStatuses = reactive<Record<string, string>>({})
 const appealDeadline = ref(defaultLocalDateTime(10))
 
@@ -298,6 +312,18 @@ const evaluationForm = ref({
   date: defaultLocalDateTime(7),
   scale: 20,
   session: 'NORMALE',
+})
+const evaluationCreationMode = ref<'single' | 'course'>('single')
+const evaluationTypesForSession = computed(() => {
+  const types = references.value?.evaluationTypes ?? []
+  return evaluationForm.value.session === 'RATTRAPAGE'
+    ? types.filter((type) => type.categorie?.toUpperCase() === 'EXAMEN')
+    : types
+})
+watch(() => evaluationForm.value.session, () => {
+  if (!evaluationTypesForSession.value.some((type) => type.id === evaluationForm.value.typeId)) {
+    evaluationForm.value.typeId = ''
+  }
 })
 const importForm = ref({ campaignId: '', evaluationId: '' })
 const correctionForm = ref({
@@ -324,6 +350,9 @@ const pendingValidationCount = computed(() =>
 const openCampaignCount = computed(() =>
   campaigns.value.filter((c) => c.statut === 'OUVERTE').length,
 )
+const campaignCountKnown = computed(() => !loading.value && !workflowLoadErrors.campaigns)
+const evaluationCountKnown = computed(() => !loading.value && !workflowLoadErrors.evaluations)
+const validationCountKnown = computed(() => !loading.value && !workflowLoadErrors.submissions && !workflowLoadErrors.teacherSubmissions)
 const importFile = ref<File | null>(null)
 const departmentImportPreview = ref<Awaited<ReturnType<typeof departmentWorkflowApi.previewImportGrades>> | null>(null)
 const previewingImport = ref(false)
@@ -344,6 +373,49 @@ const promotionsForYear = computed(() =>
   ),
 )
 
+const moduleDataKeys: Record<ModuleKey, string[]> = {
+  campaigns: ['references', 'campaigns', 'evaluations', 'submissions', 'teacherSubmissions'],
+  evaluations: ['references', 'evaluations', 'correctionAuthorizations'],
+  grades: ['grades'],
+  validation: ['submissions', 'teacherSubmissions'],
+  deliberations: ['semesters', 'deliberations', 'curriculum'],
+  appeals: ['appeals'],
+  retakes: ['references', 'semesters', 'retakeSchedules'],
+  planning: ['planningReferences', 'sessions'],
+  announcements: ['announcements'],
+  requests: ['requests'],
+  reports: [],
+  archives: ['archives'],
+  notifications: [],
+}
+const moduleDataLabels: Record<string, string> = {
+  references: 'référentiels',
+  campaigns: 'campagnes',
+  evaluations: 'évaluations',
+  submissions: 'imports de notes',
+  planningReferences: 'options de planification',
+  sessions: 'séances',
+  requests: 'demandes',
+  semesters: 'semestres',
+  deliberations: 'délibérations',
+  curriculum: 'maquette du semestre',
+  appeals: 'réclamations',
+  retakeSchedules: 'sessions de rattrapage',
+  teacherSubmissions: 'soumissions des enseignants',
+  correctionAuthorizations: 'autorisations de correction',
+  announcements: 'annonces',
+  grades: 'notes',
+}
+const activeModuleLoadError = computed(() => {
+  if (!props.activeModule) return ''
+  const failedLabels = (moduleDataKeys[props.activeModule] ?? [])
+    .filter((key) => workflowLoadErrors[key])
+    .map((key) => moduleDataLabels[key] ?? key)
+  return failedLabels.length
+    ? `Chargement incomplet : ${failedLabels.join(', ')}. Réessayez avec Actualiser.`
+    : ''
+})
+
 function defaultLocalDateTime(daysFromNow: number) {
   const date = new Date()
   date.setDate(date.getDate() + daysFromNow)
@@ -360,14 +432,7 @@ async function loadWorkflows() {
   loading.value = true
   error.value = ''
   try {
-    const [
-      nextReferences, nextCampaigns, nextEvaluations, nextSubmissions,
-      nextPlanningReferences, nextSessions, nextRequests, nextReport,
-      nextSemesters, nextDeliberations, nextAppeals, nextRetakeSchedules,
-      nextTeacherSubmissions, nextCorrectionAuthorizations,
-      nextAnnouncements,
-    ] =
-      await Promise.all([
+    const results = await Promise.allSettled([
         departmentWorkflowApi.references(props.departmentId),
         departmentWorkflowApi.campaigns(props.departmentId),
         departmentWorkflowApi.evaluations(props.departmentId),
@@ -375,7 +440,6 @@ async function loadWorkflows() {
         departmentWorkflowApi.planningReferences(props.departmentId),
         departmentWorkflowApi.sessions(props.departmentId),
         departmentWorkflowApi.requests(props.departmentId),
-        departmentWorkflowApi.report(props.departmentId),
         departmentWorkflowApi.semesters(props.departmentId),
         departmentWorkflowApi.deliberations(props.departmentId),
         departmentWorkflowApi.gradeAppeals(props.departmentId),
@@ -383,36 +447,57 @@ async function loadWorkflows() {
         departmentWorkflowApi.teacherSubmissions(props.departmentId),
         departmentWorkflowApi.correctionAuthorizations(props.departmentId),
         departmentAnnouncementApi.list(props.departmentId),
-      ])
-    references.value = nextReferences
-    campaigns.value = nextCampaigns
-    evaluations.value = nextEvaluations
-    submissions.value = nextSubmissions
-    planningReferences.value = nextPlanningReferences
-    sessions.value = nextSessions
-    requests.value = nextRequests
-    report.value = nextReport
-    semesters.value = nextSemesters
-    deliberations.value = nextDeliberations
-    gradeAppeals.value = nextAppeals
-    retakeSchedules.value = nextRetakeSchedules
-    teacherSubmissions.value = nextTeacherSubmissions
-    correctionAuthorizations.value = nextCorrectionAuthorizations
-    announcements.value = nextAnnouncements
-    if (!nextSemesters.some((semester) => semester.id === selectedSemesterId.value)) {
-      selectedSemesterId.value = nextSemesters[0]?.id ?? ''
+      ] as const)
+    const capture = <T,>(key: string, result: PromiseSettledResult<T>): T | undefined => {
+      if (result.status === 'fulfilled') {
+        delete workflowLoadErrors[key]
+        return result.value
+      }
+      workflowLoadErrors[key] = result.reason instanceof Error ? result.reason.message : 'Données indisponibles.'
+      return undefined
     }
-    for (const request of nextRequests) {
-      requestStatuses[request.id] = request.statut_courant
+    const nextReferences = capture('references', results[0]!)
+    const nextCampaigns = capture('campaigns', results[1]!)
+    const nextEvaluations = capture('evaluations', results[2]!)
+    const nextSubmissions = capture('submissions', results[3]!)
+    const nextPlanningReferences = capture('planningReferences', results[4]!)
+    const nextSessions = capture('sessions', results[5]!)
+    const nextRequests = capture('requests', results[6]!)
+    const nextSemesters = capture('semesters', results[7]!)
+    const nextDeliberations = capture('deliberations', results[8]!)
+    const nextAppeals = capture('appeals', results[9]!)
+    const nextRetakeSchedules = capture('retakeSchedules', results[10]!)
+    const nextTeacherSubmissions = capture('teacherSubmissions', results[11]!)
+    const nextCorrectionAuthorizations = capture('correctionAuthorizations', results[12]!)
+    const nextAnnouncements = capture('announcements', results[13]!)
+    references.value = nextReferences ?? null
+    campaigns.value = nextCampaigns ?? []
+    evaluations.value = nextEvaluations ?? []
+    submissions.value = nextSubmissions ?? []
+    planningReferences.value = nextPlanningReferences ?? null
+    sessions.value = nextSessions ?? []
+    requests.value = nextRequests ?? []
+    if (nextRequests) {
+      for (const request of nextRequests) requestStatuses[request.id] = request.statut_courant
     }
-    if (!campaignForm.value.academicYearId) {
-      campaignForm.value.academicYearId = nextReferences.academicYears[0]?.id ?? ''
+    semesters.value = nextSemesters ?? []
+    deliberations.value = nextDeliberations ?? []
+    gradeAppeals.value = nextAppeals ?? []
+    retakeSchedules.value = nextRetakeSchedules ?? []
+    teacherSubmissions.value = nextTeacherSubmissions ?? []
+    correctionAuthorizations.value = nextCorrectionAuthorizations ?? []
+    announcements.value = nextAnnouncements ?? []
+    if (!semesters.value.some((semester) => semester.id === selectedSemesterId.value)) {
+      selectedSemesterId.value = semesters.value[0]?.id ?? ''
     }
-    if (!nextReferences.academicYears.some((year) => year.id === retakeYearId.value)) {
-      retakeYearId.value = nextReferences.academicYears[0]?.id ?? ''
+    if (references.value && !campaignForm.value.academicYearId) {
+      campaignForm.value.academicYearId = references.value.academicYears[0]?.id ?? ''
     }
-    if (!planningForm.value.academicYearId) {
-      planningForm.value.academicYearId = nextPlanningReferences.academicYears[0]?.id ?? ''
+    if (!references.value || !references.value.academicYears.some((year) => year.id === retakeYearId.value)) {
+      retakeYearId.value = departmentRetakeYears.value[0]?.id ?? ''
+    }
+    if (planningReferences.value && !planningForm.value.academicYearId) {
+      planningForm.value.academicYearId = planningReferences.value.academicYears[0]?.id ?? ''
     }
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : 'Impossible de charger les workflows.'
@@ -424,27 +509,29 @@ async function loadWorkflows() {
 async function loadCurriculum() {
   if (!props.departmentId || !selectedSemesterId.value) {
     curriculum.value = []
+    delete workflowLoadErrors.curriculum
     return
   }
   try {
     const rows = await departmentWorkflowApi.curriculum(props.departmentId, selectedSemesterId.value)
     curriculum.value = rows
+    delete workflowLoadErrors.curriculum
     for (const row of rows) {
       coefficientValues[row.ue_element_id] = row.coefficient ?? coefficientValues[row.ue_element_id] ?? 0
     }
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'Chargement de la maquette impossible.'
+    workflowLoadErrors.curriculum = reason instanceof Error ? reason.message : 'Chargement de la maquette impossible.'
   }
 }
 
-async function perform(action: () => Promise<unknown>, successMessage: string) {
+async function perform(action: () => Promise<unknown>, successMessage: string | ((result: unknown) => string)) {
   saving.value = true
   error.value = ''
   notice.value = ''
   try {
-    await action()
+    const result = await action()
     await loadWorkflows()
-    notice.value = successMessage
+    notice.value = typeof successMessage === 'function' ? successMessage(result) : successMessage
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : 'L’opération a échoué.'
   } finally {
@@ -587,7 +674,7 @@ function createCampaign() {
       opensAt: toInstant(campaignForm.value.opensAt),
       closesAt: toInstant(campaignForm.value.closesAt),
     }),
-    `Campagne « ${label} » créée en attente de son ouverture.`,
+    `Campagne « ${label} » créée; ouvrez-la depuis la liste pour accepter les dépôts.`,
   )
 }
 
@@ -656,8 +743,14 @@ async function toggleCampaignStatus(campaign: GradeCampaign, nextStatus: 'OUVERT
 }
 
 function createEvaluation() {
-  if (!references.value?.teachingAssignments.length || !references.value.evaluationTypes.length) {
-    error.value = 'Configurez d’abord une affectation pédagogique et un type d’évaluation.'
+  if (!references.value?.teachingAssignments.length) {
+    error.value = 'Aucune affectation pédagogique active n’est disponible.'
+    return
+  }
+  if (!evaluationTypesForSession.value.length) {
+    error.value = evaluationForm.value.session === 'RATTRAPAGE'
+      ? 'Aucun type d’évaluation de catégorie Examen n’est disponible.'
+      : 'Aucun type d’évaluation n’est disponible.'
     return
   }
   void perform(
@@ -681,8 +774,38 @@ function launchCourseEvaluationBundle() {
         date: toInstant(evaluationForm.value.date),
         session: evaluationForm.value.session === 'EXCEPTIONNELLE' ? 'NORMALE' : evaluationForm.value.session,
       }),
-    'Toutes les évaluations requises pour ce cours (Devoir, TP si prévu, Examen) ont été lancées.',
+    (result) => {
+      const counts = result as { created?: number; skipped?: number }
+      const created = counts.created ?? 0
+      const skipped = counts.skipped ?? 0
+      if (!created) return 'Les évaluations demandées existent déjà.'
+      const createdLabel = created === 1 ? '1 évaluation créée' : `${created} évaluations créées`
+      const skippedLabel = skipped ? ` · ${skipped} déjà présente(s)` : ''
+      return `${createdLabel}${skippedLabel}.`
+    },
   )
+}
+
+function selectEvaluationCreationMode(mode: 'single' | 'course') {
+  evaluationCreationMode.value = mode
+  if (mode === 'course' && evaluationForm.value.session === 'EXCEPTIONNELLE') {
+    evaluationForm.value.session = 'NORMALE'
+  }
+}
+
+function createSelectedEvaluation() {
+  if (evaluationCreationMode.value === 'course') launchCourseEvaluationBundle()
+  else createEvaluation()
+}
+
+async function downloadEvaluationTemplate() {
+  if (!importForm.value.evaluationId) return
+  error.value = ''
+  try {
+    await departmentWorkflowApi.downloadEvaluationTemplate(props.departmentId, importForm.value.evaluationId)
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : 'Téléchargement du modèle impossible.'
+  }
 }
 
 async function setSelectedFile(event: Event) {
@@ -987,6 +1110,9 @@ onUnmounted(() => {
 async function loadReport() {
   if (!props.departmentId || typeof departmentWorkflowApi.report !== 'function') return
   loadingReport.value = true
+  reportError.value = ''
+  report.value = null
+  failedArchivedReportSummary.value = null
   try {
     report.value = await departmentWorkflowApi.report(props.departmentId, {
       academicYearId: reportFilters.academicYearId || undefined,
@@ -994,7 +1120,7 @@ async function loadReport() {
       filiereId: reportFilters.filiereId || undefined,
     })
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'Chargement du rapport impossible.'
+    reportError.value = reason instanceof Error ? reason.message : 'Chargement du rapport impossible.'
   } finally {
     loadingReport.value = false
   }
@@ -1003,6 +1129,8 @@ async function loadReport() {
 async function loadArchivedReportsList() {
   if (!props.departmentId || typeof departmentWorkflowApi.archivedReports !== 'function') return
   loadingArchivedReports.value = true
+  archivedReportsError.value = ''
+  archivedReportsList.value = []
   try {
     archivedReportsList.value = await departmentWorkflowApi.archivedReports(props.departmentId, {
       academicYearId: reportArchiveFilters.academicYearId || undefined,
@@ -1014,7 +1142,7 @@ async function loadArchivedReportsList() {
       q: reportArchiveFilters.q,
     })
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'Chargement des archives de rapports impossible.'
+    archivedReportsError.value = reason instanceof Error ? reason.message : 'Chargement des archives de rapports impossible.'
   } finally {
     loadingArchivedReports.value = false
   }
@@ -1045,14 +1173,25 @@ async function archiveCurrentReport() {
 async function openArchivedReport(summary: ArchivedDepartmentReportSummary) {
   if (typeof departmentWorkflowApi.archivedReportDetail !== 'function') return
   loadingReport.value = true
+  reportError.value = ''
+  failedArchivedReportSummary.value = summary
   try {
     selectedArchivedReport.value = await departmentWorkflowApi.archivedReportDetail(props.departmentId, summary.id)
+    failedArchivedReportSummary.value = null
     reportViewMode.value = 'current'
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'Chargement du rapport archivé impossible.'
+    reportError.value = reason instanceof Error ? reason.message : 'Chargement du rapport archivé impossible.'
   } finally {
     loadingReport.value = false
   }
+}
+
+async function retryReportLoad() {
+  if (failedArchivedReportSummary.value) {
+    await openArchivedReport(failedArchivedReportSummary.value)
+    return
+  }
+  await loadReport()
 }
 
 function exportReportCsv() {
@@ -1093,10 +1232,14 @@ function printReport() {
 async function loadDepartmentGrades() {
   if (!props.departmentId || typeof departmentWorkflowApi.grades !== 'function') return
   loadingGrades.value = true
+  error.value = ''
+  gradeEntries.value = []
   try {
     gradeEntries.value = await departmentWorkflowApi.grades(props.departmentId)
+    delete workflowLoadErrors.grades
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'Chargement des notes impossible.'
+    workflowLoadErrors.grades = reason instanceof Error ? reason.message : 'Chargement des notes impossible.'
+    error.value = workflowLoadErrors.grades
   } finally {
     loadingGrades.value = false
   }
@@ -1105,6 +1248,11 @@ async function loadDepartmentGrades() {
 async function loadArchives() {
   if (!props.departmentId || typeof departmentWorkflowApi.archives !== 'function') return
   loadingArchives.value = true
+  error.value = ''
+  archivesData.value = {
+    items: [],
+    countsByType: { TOUS: 0, ANNONCE: 0, AUTORISATION: 0, CAMPAGNE: 0, IMPORT: 0, DEMANDE: 0 },
+  }
   try {
     archivesData.value = await departmentWorkflowApi.archives(props.departmentId, {
       type: archiveFilters.type,
@@ -1114,11 +1262,22 @@ async function loadArchives() {
       dateFin: archiveFilters.periode === 'PERSONNALISEE' ? archiveFilters.dateFin : undefined,
       q: archiveFilters.q,
     })
+    delete workflowLoadErrors.archives
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'Chargement des archives impossible.'
+    workflowLoadErrors.archives = reason instanceof Error ? reason.message : 'Chargement des archives impossible.'
+    error.value = workflowLoadErrors.archives
   } finally {
     loadingArchives.value = false
   }
+}
+
+async function refreshActiveModule() {
+  await loadWorkflows()
+  if (props.activeModule === 'grades') await loadDepartmentGrades()
+  if (props.activeModule === 'reports') {
+    await Promise.all([loadReport(), loadArchivedReportsList()])
+  }
+  if (props.activeModule === 'archives') await loadArchives()
 }
 
 async function archiveElement(kind: Exclude<ArchiveType, 'TOUS'>, id: string, label: string) {
@@ -1158,7 +1317,7 @@ async function restoreArchivedItem(item: DepartmentArchiveItem) {
   }, 'Élément restauré dans les listes actives.')
 }
 
-watch(() => props.departmentId, loadWorkflows)
+watch(() => props.departmentId, refreshActiveModule)
 watch(() => props.activeModule, (nextModule) => {
   error.value = ''
   notice.value = ''
@@ -1183,7 +1342,7 @@ watch(selectedSemesterId, loadCurriculum)
       <div class="d-flex justify-content-between align-items-start gap-2 mb-3 no-print">
         <div>
           <h1 class="title-1 mb-1">{{ modules.find((item) => item.key === activeModule)?.title }}</h1>
-          <p class="small text-muted mb-0">{{ report?.department.label ?? 'Département' }}</p>
+          <p class="small text-muted mb-0">{{ departmentLabel ?? report?.department.label ?? 'Département' }}</p>
         </div>
         <div class="d-flex flex-wrap gap-2">
           <button
@@ -1218,28 +1377,29 @@ watch(selectedSemesterId, loadCurriculum)
           >
             <i class="fas fa-info-circle me-1" aria-hidden="true" />Politique des notes
           </button>
-          <button class="btn btn-light btn-sm" type="button" :disabled="loading || saving" @click="loadWorkflows">Actualiser</button>
+          <button class="btn btn-light btn-sm" type="button" :disabled="loading || saving || loadingReport || loadingArchives" @click="refreshActiveModule">Actualiser</button>
         </div>
       </div>
       <p v-if="error" class="alert alert-danger py-2 small no-print" role="alert">{{ error }}</p>
+      <p v-else-if="activeModuleLoadError" class="alert alert-warning py-2 small no-print" role="status">{{ activeModuleLoadError }}</p>
       <p v-if="notice" class="alert alert-success py-2 small no-print" role="status">{{ notice }}</p>
       <p v-if="loading" class="text-muted small no-print" role="status">Chargement des données…</p>
 
       <template v-if="activeModule === 'campaigns'">
         <div class="eni-step-strip mb-3" aria-label="État du circuit des notes">
-          <span class="eni-step-pill" :class="openCampaignCount ? 'is-done' : 'is-current'">
-            1. Campagne(s) ouverte(s) : {{ openCampaignCount }}
+          <span class="eni-step-pill" :class="campaignCountKnown && openCampaignCount ? 'is-done' : 'is-current'">
+            1. Campagnes ouvertes : {{ campaignCountKnown ? openCampaignCount : '—' }}
           </span>
-          <span class="eni-step-pill" :class="evaluations.length ? 'is-done' : ''">
-            2. Évaluations : {{ evaluations.length }}
+          <span class="eni-step-pill" :class="evaluationCountKnown && evaluations.length ? 'is-done' : ''">
+            2. Évaluations : {{ evaluationCountKnown ? evaluations.length : '—' }}
           </span>
           <button
             type="button"
             class="eni-step-pill border-0"
-            :class="pendingValidationCount ? 'is-current' : 'is-done'"
+            :class="validationCountKnown && pendingValidationCount ? 'is-current' : validationCountKnown ? 'is-done' : ''"
             @click="activeModule = 'validation'"
           >
-            3. À valider : {{ pendingValidationCount }} →
+            3. À valider : {{ validationCountKnown ? pendingValidationCount : '—' }} →
           </button>
         </div>
         <div class="row g-3">
@@ -1255,12 +1415,13 @@ watch(selectedSemesterId, loadCurriculum)
                   <option v-for="year in references?.academicYears ?? []" :key="year.id" :value="year.id">{{ year.label }}</option>
                 </select>
               </label>
+              <div class="small text-muted">Début immédiat · durée</div>
               <div class="d-flex flex-wrap gap-1 mb-1">
                 <button type="button" class="btn btn-outline-secondary btn-sm" @click="applyCampaignPreset(14)">
-                  Ouvrir maintenant (14 j)
+                  14 jours
                 </button>
                 <button type="button" class="btn btn-outline-secondary btn-sm" @click="applyCampaignPreset(30)">
-                  Ouvrir maintenant (30 j)
+                  30 jours
                 </button>
               </div>
               <div class="row g-2">
@@ -1274,10 +1435,12 @@ watch(selectedSemesterId, loadCurriculum)
               <button class="btn btn-primary btn-sm" type="submit" :disabled="saving || !references?.academicYears.length">
                 {{ saving ? 'Enregistrement…' : 'Créer la campagne' }}
               </button>
+              <p v-if="references && !references.academicYears.length" class="form-hint mb-0">Aucune année académique n’est configurée.</p>
             </form>
 
-            <h3 class="h6 mt-3">Importer une feuille de notes (tableur)</h3>
-            <form class="workflow-form" @submit.prevent="uploadGrades">
+            <details class="workflow-form mt-3">
+              <summary class="h6 mb-0">Importer les notes (CSV)</summary>
+              <form class="d-grid gap-2 mt-3" @submit.prevent="uploadGrades">
               <div class="row g-2">
                 <label class="col-md-6">Campagne ouverte
                   <select v-model="importForm.campaignId" class="form-select form-select-sm" required>
@@ -1292,19 +1455,26 @@ watch(selectedSemesterId, loadCurriculum)
                   </select>
                 </label>
               </div>
+              <p v-if="!loading && !campaigns.some((item) => item.statut === 'OUVERTE') && !workflowLoadErrors.campaigns" class="form-hint mb-0">
+                Ouvrez une campagne avant d’importer des notes.
+              </p>
+              <p v-if="!loading && !evaluations.length && !workflowLoadErrors.evaluations" class="form-hint mb-0">
+                Créez une évaluation avant l’import.
+              </p>
               <div class="d-flex flex-wrap gap-2">
                 <button
                   class="btn btn-outline-secondary btn-sm"
                   type="button"
                   :disabled="!importForm.evaluationId"
-                  @click="departmentWorkflowApi.downloadEvaluationTemplate(departmentId, importForm.evaluationId)"
+                  @click="downloadEvaluationTemplate"
                 >
                   <i class="fas fa-download me-1" aria-hidden="true" />Télécharger le modèle CSV
                 </button>
               </div>
-              <label>Feuille de notes CSV (matricule ; note)
+              <label>Fichier CSV (matricule ; note)
                 <input class="form-control form-control-sm" type="file" accept=".csv,text/csv" required @change="setSelectedFile" />
               </label>
+              <p class="form-hint mb-0">Barème : 20 points. Vérifiez l’aperçu avant l’envoi.</p>
               <p v-if="previewingImport" class="small text-muted mb-0">Analyse du fichier en cours…</p>
               <div v-if="departmentImportPreview" class="p-2 border rounded bg-light small">
                 <div class="d-flex justify-content-between align-items-center mb-1">
@@ -1333,9 +1503,10 @@ watch(selectedSemesterId, loadCurriculum)
               <button
                 class="btn btn-primary btn-sm"
                 type="submit"
-                :disabled="saving || !importFile || (departmentImportPreview != null && (departmentImportPreview.blockingErrors.length > 0 || departmentImportPreview.validCount === 0))"
-              >Importer et soumettre</button>
-            </form>
+                :disabled="saving || !importForm.campaignId || !importForm.evaluationId || !importFile || (departmentImportPreview != null && (departmentImportPreview.blockingErrors.length > 0 || departmentImportPreview.validCount === 0))"
+              >Importer les notes</button>
+              </form>
+            </details>
           </div>
           <div class="col-lg-7">
             <h3 class="h6">Campagnes</h3>
@@ -1386,7 +1557,7 @@ watch(selectedSemesterId, loadCurriculum)
                       </div>
                     </td>
                   </tr>
-                  <tr v-if="!campaigns.length"><td colspan="5" class="text-center text-muted">Aucune campagne.</td></tr>
+                  <tr v-if="!campaigns.length"><td colspan="5" class="text-center text-muted">{{ loading ? 'Chargement…' : workflowLoadErrors.campaigns ? 'Liste des campagnes indisponible. Actualisez pour réessayer.' : 'Aucune campagne.' }}</td></tr>
                 </tbody>
               </table>
             </div>
@@ -1397,9 +1568,25 @@ watch(selectedSemesterId, loadCurriculum)
       <template v-else-if="activeModule === 'evaluations'">
         <div class="row g-3">
           <div class="col-lg-5">
-            <form class="workflow-form" @submit.prevent="createEvaluation">
+            <form class="workflow-form" @submit.prevent="createSelectedEvaluation">
               <h3 class="h6">Préparer une évaluation</h3>
-              <label>Affectation pédagogique
+              <div class="d-flex flex-wrap gap-1 mb-2" role="group" aria-label="Mode de création">
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  :class="evaluationCreationMode === 'single' ? 'btn-primary' : 'btn-outline-secondary'"
+                  :aria-pressed="evaluationCreationMode === 'single'"
+                  @click="selectEvaluationCreationMode('single')"
+                >Une évaluation</button>
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  :class="evaluationCreationMode === 'course' ? 'btn-primary' : 'btn-outline-secondary'"
+                  :aria-pressed="evaluationCreationMode === 'course'"
+                  @click="selectEvaluationCreationMode('course')"
+                >Cours complet</button>
+              </div>
+              <label>Cours et enseignant
                 <select v-model="evaluationForm.assignmentId" class="form-select form-select-sm" required>
                   <option value="" disabled>Choisir un cours et son enseignant</option>
                   <option v-for="assignment in references?.teachingAssignments ?? []" :key="assignment.id" :value="assignment.id">
@@ -1407,50 +1594,54 @@ watch(selectedSemesterId, loadCurriculum)
                   </option>
                 </select>
               </label>
-              <label>Type d’évaluation
+              <label v-if="evaluationCreationMode === 'single'">Type
                 <select v-model="evaluationForm.typeId" class="form-select form-select-sm" required>
                   <option value="" disabled>Choisir un type</option>
-                  <option v-for="type in references?.evaluationTypes ?? []" :key="type.id" :value="type.id">{{ type.label }}</option>
+                  <option v-for="type in evaluationTypesForSession" :key="type.id" :value="type.id">{{ type.label }}</option>
                 </select>
               </label>
-              <label>Intitulé
+              <label v-if="evaluationCreationMode === 'single'">Intitulé
                 <input v-model="evaluationForm.title" class="form-control form-control-sm" maxlength="180" required />
               </label>
               <div class="row g-2">
-                <label class="col-12 col-xxl-7">Date
+                <label class="col-12 col-xxl-7">Date et heure
                   <input v-model="evaluationForm.date" class="form-control form-control-sm" type="datetime-local" required />
                 </label>
-                <label class="col-12 col-xxl-5">Barème
-                  <input class="form-control form-control-sm" type="number" value="20" readonly />
+                <label class="col-12 col-xxl-5">Barème fixe
+                  <input class="form-control form-control-sm" type="text" value="20 points" readonly />
                 </label>
               </div>
               <label>Session
                 <select v-model="evaluationForm.session" class="form-select form-select-sm">
                   <option value="NORMALE">Normale</option>
                   <option value="RATTRAPAGE">Rattrapage</option>
-                  <option value="EXCEPTIONNELLE">Exceptionnelle (absence justifiée)</option>
+                  <option v-if="evaluationCreationMode === 'single'" value="EXCEPTIONNELLE">Exceptionnelle</option>
                 </select>
               </label>
-              <div class="d-flex flex-wrap gap-2">
-                <button
-                  class="btn btn-primary btn-sm"
-                  type="button"
-                  :disabled="saving || !evaluationForm.assignmentId || !references?.teachingAssignments.length"
-                  @click="launchCourseEvaluationBundle"
-                >
-                  Lancer tout le cours (Devoir + TP si prévu + Examen)
-                </button>
-                <button class="btn btn-outline-secondary btn-sm" type="submit" :disabled="saving || !references?.teachingAssignments.length || !references?.evaluationTypes.length">
-                  Créer une seule évaluation
-                </button>
-              </div>
-              <p v-if="!references?.evaluationTypes.length" class="form-hint mb-0">Ajoutez les types d’évaluation au référentiel avant de poursuivre.</p>
+              <p v-if="evaluationCreationMode === 'course' && evaluationForm.session === 'RATTRAPAGE'" class="form-hint mb-0">
+                Crée une évaluation de rattrapage, selon le calendrier du département.
+              </p>
+              <p v-else-if="evaluationCreationMode === 'course'" class="form-hint mb-0">
+                Crée un devoir, un examen et un TP si le cours en prévoit un.
+              </p>
+              <button
+                class="btn btn-primary btn-sm"
+                type="submit"
+                :disabled="saving || !evaluationForm.assignmentId || !references?.teachingAssignments.length || (evaluationCreationMode === 'single' && (!evaluationTypesForSession.length || !evaluationForm.typeId || !evaluationForm.title.trim()))"
+              >
+                {{ evaluationCreationMode === 'course' ? evaluationForm.session === 'RATTRAPAGE' ? 'Créer le rattrapage' : 'Créer les évaluations du cours' : 'Créer l’évaluation' }}
+              </button>
+              <p v-if="references && !references.teachingAssignments.length" class="form-hint mb-0">Aucune affectation pédagogique active.</p>
+              <p v-if="references && !evaluationTypesForSession.length && evaluationCreationMode === 'single'" class="form-hint mb-0">
+                {{ evaluationForm.session === 'RATTRAPAGE' ? 'Aucun type de catégorie Examen n’est configuré.' : 'Aucun type d’évaluation n’est configuré.' }}
+              </p>
+              <p v-if="!references && workflowLoadErrors.references" class="form-hint mb-0">Les référentiels sont indisponibles.</p>
             </form>
 
-            <section class="workflow-form mt-3">
-              <h3 class="h6">Autoriser une correction temporaire</h3>
-              <p class="form-hint">L’accès est limité à une évaluation et se ferme à l’expiration ou dès la fermeture manuelle.</p>
-              <form @submit.prevent="authorizeCorrection">
+            <details class="workflow-form mt-3">
+              <summary class="h6 mb-0">Autoriser une correction</summary>
+              <p class="form-hint mt-2">L’accès expire à la date choisie ou peut être fermé manuellement.</p>
+              <form class="d-grid gap-2" @submit.prevent="authorizeCorrection">
                 <label>Évaluation
                   <select v-model="correctionForm.evaluationId" class="form-select form-select-sm" required>
                     <option value="" disabled>Choisir l’évaluation et l’enseignant</option>
@@ -1471,10 +1662,10 @@ watch(selectedSemesterId, loadCurriculum)
                   </button>
                 </div>
                 <div class="row g-2">
-                  <label class="col-12">Début de l’accès
+                  <label class="col-12">Début
                     <input v-model="correctionForm.startsAt" class="form-control form-control-sm" type="datetime-local" required />
                   </label>
-                  <label class="col-12">Expiration
+                  <label class="col-12">Fin
                     <input v-model="correctionForm.expiresAt" class="form-control form-control-sm" type="datetime-local" required />
                   </label>
                 </div>
@@ -1484,8 +1675,11 @@ watch(selectedSemesterId, loadCurriculum)
                 <button class="btn btn-primary btn-sm" type="submit" :disabled="saving || !evaluations.length">
                   Accorder l’accès
                 </button>
+                <p v-if="!loading && !evaluations.length && !workflowLoadErrors.evaluations" class="form-hint mb-0">
+                  Créez une évaluation avant d’autoriser une correction.
+                </p>
               </form>
-            </section>
+            </details>
           </div>
           <div class="col-lg-7">
             <h3 class="h6">Évaluations du département</h3>
@@ -1497,12 +1691,12 @@ watch(selectedSemesterId, loadCurriculum)
                     <td>{{ evaluation.course_code }} · {{ evaluation.libelle }}</td><td>{{ evaluation.type_evaluation }}</td>
                     <td>{{ evaluation.teacher }}</td><td>{{ evaluation.bareme }}</td><td><StatusBadge :status="evaluation.statut" /></td>
                   </tr>
-                  <tr v-if="!evaluations.length"><td colspan="5" class="text-center text-muted">Aucune évaluation.</td></tr>
+                  <tr v-if="!evaluations.length"><td colspan="5" class="text-center text-muted">{{ loading ? 'Chargement…' : workflowLoadErrors.evaluations ? 'Liste des évaluations indisponible. Actualisez pour réessayer.' : 'Aucune évaluation.' }}</td></tr>
                 </tbody>
               </table>
             </div>
 
-            <h3 class="h6 mt-3">Autorisations temporaires de correction</h3>
+            <h3 class="h6 mt-3">Autorisations de correction</h3>
             <div class="table-responsive">
               <table class="sky-table table table-sm">
                 <thead><tr><th>Évaluation / enseignant</th><th>Motif</th><th>Période</th><th>État</th><th>Action</th></tr></thead>
@@ -1532,7 +1726,7 @@ watch(selectedSemesterId, loadCurriculum)
                       ><i class="fas fa-archive me-1" aria-hidden="true" />Archiver</button>
                     </td>
                   </tr>
-                  <tr v-if="!correctionAuthorizations.length"><td colspan="5" class="text-center text-muted">Aucune autorisation temporaire.</td></tr>
+                  <tr v-if="!correctionAuthorizations.length"><td colspan="5" class="text-center text-muted">{{ loading ? 'Chargement…' : workflowLoadErrors.correctionAuthorizations ? 'Autorisations indisponibles. Actualisez pour réessayer.' : 'Aucune autorisation temporaire.' }}</td></tr>
                 </tbody>
               </table>
             </div>
@@ -1624,7 +1818,7 @@ watch(selectedSemesterId, loadCurriculum)
                 <td><StatusBadge :status="entry.statut_note" /></td>
               </tr>
               <tr v-if="!filteredGradeEntries.length">
-                <td colspan="6" class="text-center text-muted py-3">Aucune note enregistrée pour ces critères.</td>
+                <td colspan="6" class="text-center text-muted py-3">{{ workflowLoadErrors.grades ? 'Notes indisponibles. Actualisez pour réessayer.' : 'Aucune note enregistrée pour ces critères.' }}</td>
               </tr>
             </tbody>
           </table>
@@ -1650,7 +1844,7 @@ watch(selectedSemesterId, loadCurriculum)
                   <span v-if="submission.statut !== 'SOUMISE'" class="small text-muted">Historisée</span>
                 </td>
               </tr>
-              <tr v-if="!teacherSubmissions.length"><td colspan="6" class="text-center text-muted">Aucune soumission directe à examiner.</td></tr>
+              <tr v-if="!teacherSubmissions.length"><td colspan="6" class="text-center text-muted">{{ workflowLoadErrors.teacherSubmissions ? 'Soumissions des enseignants indisponibles. Actualisez pour réessayer.' : 'Aucune soumission directe à examiner.' }}</td></tr>
             </tbody>
           </table>
         </div>
@@ -1689,7 +1883,7 @@ watch(selectedSemesterId, loadCurriculum)
                   ><i class="fas fa-archive me-1" aria-hidden="true" />Archiver</button>
                 </td>
               </tr>
-              <tr v-if="!submissions.length"><td colspan="8" class="text-center text-muted">Aucune soumission à examiner.</td></tr>
+              <tr v-if="!submissions.length"><td colspan="8" class="text-center text-muted">{{ workflowLoadErrors.submissions ? 'Soumissions de notes indisponibles. Actualisez pour réessayer.' : 'Aucune soumission à examiner.' }}</td></tr>
             </tbody>
           </table>
         </div>
@@ -1792,7 +1986,7 @@ watch(selectedSemesterId, loadCurriculum)
               </tbody>
             </table>
           </div>
-          <p v-else class="small text-muted mb-0">Aucun module dans ce semestre.</p>
+          <p v-else class="small text-muted mb-0">{{ workflowLoadErrors.curriculum ? 'Maquette du semestre indisponible. Actualisez pour réessayer.' : 'Aucun module dans ce semestre.' }}</p>
         </section>
 
         <template v-if="proclamation && selectedProclamationStudent">
@@ -2034,7 +2228,7 @@ watch(selectedSemesterId, loadCurriculum)
                   <span v-else class="small text-muted align-self-center">Publiée</span>
                 </td>
               </tr>
-              <tr v-if="!deliberations.length"><td colspan="5" class="text-center text-muted py-3">Aucune délibération enregistrée.</td></tr>
+              <tr v-if="!deliberations.length"><td colspan="5" class="text-center text-muted py-3">{{ workflowLoadErrors.deliberations ? 'Délibérations indisponibles. Actualisez pour réessayer.' : 'Aucune délibération enregistrée.' }}</td></tr>
             </tbody>
           </table>
         </div>
@@ -2072,7 +2266,7 @@ watch(selectedSemesterId, loadCurriculum)
                   </button>
                 </td>
               </tr>
-              <tr v-if="!gradeAppeals.length"><td colspan="5" class="text-center text-muted py-3">Aucune réclamation enregistrée.</td></tr>
+              <tr v-if="!gradeAppeals.length"><td colspan="5" class="text-center text-muted py-3">{{ workflowLoadErrors.appeals ? 'Réclamations indisponibles. Actualisez pour réessayer.' : 'Aucune réclamation enregistrée.' }}</td></tr>
             </tbody>
           </table>
         </div>
@@ -2132,36 +2326,52 @@ watch(selectedSemesterId, loadCurriculum)
       </template>
 
       <template v-else-if="activeModule === 'retakes'">
-        <div class="row g-3">
+        <div class="row g-3 department-retake-layout">
           <div class="col-lg-5">
             <form class="workflow-form" @submit.prevent="setRetakeSchedule">
-              <h3 class="h6">Programmer une session de rattrapage</h3>
-              <p class="form-hint">La date doit être postérieure à la fin des deux semestres de l’année choisie.</p>
+              <div class="department-module-heading">
+                <span class="department-module-icon is-gold"><i class="fas fa-calendar-plus" aria-hidden="true" /></span>
+                <div>
+                  <h2>Programmer une session</h2>
+              <p>La date doit être future et après la fin du second semestre.</p>
+                </div>
+              </div>
               <label>Année académique
-                <select v-model="retakeYearId" class="form-select form-select-sm" required>
+                <select v-model="retakeYearId" class="form-select form-select-sm" :disabled="!departmentRetakeYears.length" required>
                   <option value="" disabled>Choisir une année</option>
-                  <option v-for="year in references?.academicYears ?? []" :key="year.id" :value="year.id">{{ year.label }}</option>
+                  <option v-for="year in departmentRetakeYears" :key="year.id" :value="year.id">{{ year.label }}</option>
                 </select>
               </label>
               <label>Date et heure de la session
                 <input v-model="retakeDate" class="form-control form-control-sm" type="datetime-local" required />
               </label>
-              <button class="btn btn-primary btn-sm" type="submit" :disabled="saving || !retakeYearId">
+              <p v-if="!departmentRetakeYears.length && !loading" class="department-empty-hint" role="status">
+                Aucune année académique avec une maquette active n’est disponible pour ce département.
+              </p>
+              <button class="btn btn-primary btn-sm" type="submit" :disabled="saving || !retakeYearId || !departmentRetakeYears.length">
                 Fixer la date
               </button>
             </form>
           </div>
           <div class="col-lg-7">
-            <h3 class="h6">Sessions de rattrapage programmées</h3>
+            <div class="department-module-heading department-module-heading--list">
+              <span class="department-module-icon is-purple"><i class="fas fa-calendar-check" aria-hidden="true" /></span>
+              <div>
+                <h2>Sessions programmées</h2>
+                <p>Calendrier des rattrapages du département.</p>
+              </div>
+              <span class="teacher-count-badge ms-auto">{{ retakeSchedules.length }} session(s)</span>
+            </div>
             <div class="table-responsive">
               <table class="sky-table table table-sm align-middle">
-                <thead><tr><th>Année académique</th><th>Date et heure</th></tr></thead>
+                <thead><tr><th>Année académique</th><th>Date et heure</th><th>Programmée le</th></tr></thead>
                 <tbody>
                   <tr v-for="schedule in retakeSchedules" :key="schedule.id">
                     <td>{{ schedule.annee }}</td>
                     <td>{{ formatDateTime(schedule.date_session) }}</td>
+                    <td>{{ formatDateTime(schedule.date_definition) }}</td>
                   </tr>
-                  <tr v-if="!retakeSchedules.length"><td colspan="2" class="text-center text-muted py-3">Aucune session de rattrapage programmée.</td></tr>
+                  <tr v-if="!retakeSchedules.length"><td colspan="3" class="text-center text-muted py-3">{{ workflowLoadErrors.retakeSchedules ? 'La liste des sessions est indisponible. Actualisez pour réessayer.' : 'Aucune session de rattrapage programmée.' }}</td></tr>
                 </tbody>
               </table>
             </div>
@@ -2242,7 +2452,7 @@ watch(selectedSemesterId, loadCurriculum)
                       </div>
                     </td>
                   </tr>
-                  <tr v-if="!sessions.length"><td colspan="6" class="text-center text-muted">Aucune séance planifiée.</td></tr>
+                  <tr v-if="!sessions.length"><td colspan="6" class="text-center text-muted">{{ workflowLoadErrors.sessions ? 'Séances indisponibles. Actualisez pour réessayer.' : 'Aucune séance planifiée.' }}</td></tr>
                 </tbody>
               </table>
             </div>
@@ -2292,7 +2502,7 @@ watch(selectedSemesterId, loadCurriculum)
                       ><i class="fas fa-archive me-1" aria-hidden="true" />Archiver</button>
                     </td>
                   </tr>
-                  <tr v-if="!announcements.length"><td colspan="4" class="text-center text-muted">Aucune annonce créée.</td></tr>
+                  <tr v-if="!announcements.length"><td colspan="4" class="text-center text-muted">{{ workflowLoadErrors.announcements ? 'Annonces indisponibles. Actualisez pour réessayer.' : 'Aucune annonce créée.' }}</td></tr>
                 </tbody>
               </table>
             </div>
@@ -2329,7 +2539,7 @@ watch(selectedSemesterId, loadCurriculum)
                   ><i class="fas fa-archive" aria-hidden="true" /></button>
                 </td>
               </tr>
-              <tr v-if="!requests.length"><td colspan="7" class="text-center text-muted">Aucune demande rattachée à ce département.</td></tr>
+              <tr v-if="!requests.length"><td colspan="7" class="text-center text-muted">{{ workflowLoadErrors.requests ? 'Demandes indisponibles. Actualisez pour réessayer.' : 'Aucune demande rattachée à ce département.' }}</td></tr>
             </tbody>
           </table>
         </div>
@@ -2407,7 +2617,7 @@ watch(selectedSemesterId, loadCurriculum)
               <i class="fas fa-archive me-1" aria-hidden="true" />
               Archives des rapports
               <span class="badge ms-1" :class="reportViewMode === 'archives' || selectedArchivedReport ? 'bg-light text-dark' : 'bg-secondary'">
-                {{ archivedReportsList.length }}
+                {{ archivedReportsError ? '!' : archivedReportsList.length }}
               </span>
             </button>
           </div>
@@ -2416,7 +2626,8 @@ watch(selectedSemesterId, loadCurriculum)
               v-if="!selectedArchivedReport"
               class="btn btn-outline-success btn-sm"
               type="button"
-              :disabled="saving || !report"
+              :disabled="saving || loadingArchivedReports || !report || Boolean(archivedReportsError)"
+              :title="archivedReportsError ? 'Les archives doivent être disponibles avant de figer un nouveau rapport.' : undefined"
               @click="archiveCurrentReport"
             >
               <i class="fas fa-bookmark me-1" aria-hidden="true" />Figer &amp; archiver
@@ -2428,6 +2639,15 @@ watch(selectedSemesterId, loadCurriculum)
               <i class="fas fa-print me-1" aria-hidden="true" />Imprimer / PDF
             </button>
           </div>
+        </div>
+
+        <div v-if="reportError" class="alert alert-danger py-2 small no-print" role="alert">
+          {{ reportError }}
+          <button class="btn btn-link btn-sm p-0 ms-2" type="button" :disabled="loadingReport" @click="retryReportLoad">Réessayer</button>
+        </div>
+        <div v-if="archivedReportsError" class="alert alert-warning py-2 small no-print" role="status">
+          Les archives ne sont pas disponibles pour le moment. {{ archivedReportsError }}
+          <button class="btn btn-link btn-sm p-0 ms-2" type="button" :disabled="loadingArchivedReports" @click="loadArchivedReportsList">Réessayer</button>
         </div>
 
         <template v-if="reportViewMode === 'archives'">
@@ -2536,7 +2756,7 @@ watch(selectedSemesterId, loadCurriculum)
                 </tr>
                 <tr v-if="!archivedReportsList.length">
                   <td colspan="5" class="text-center text-muted py-4">
-                    Aucun rapport archivé pour ces critères. Utilisez « Figer &amp; archiver » depuis le rapport actuel.
+                    {{ archivedReportsError ? 'Les rapports archivés ne peuvent pas être affichés pour le moment.' : 'Aucun rapport archivé pour ces critères. Utilisez « Figer &amp; archiver » depuis le rapport actuel.' }}
                   </td>
                 </tr>
               </tbody>
@@ -2588,32 +2808,41 @@ watch(selectedSemesterId, loadCurriculum)
             </div>
           </div>
 
+          <div v-if="loadingReport && !displayedReport" class="department-report-state" role="status">
+            <i class="fas fa-spinner fa-spin" aria-hidden="true" /> Chargement du rapport…
+          </div>
+          <div v-else-if="!displayedReport && !reportError" class="department-report-state" role="status">
+            Aucun rapport disponible pour ces critères.
+          </div>
+
           <div v-if="displayedReport" class="eni-printable-sheet">
             <div class="eni-kpi-grid mb-3">
               <article class="eni-kpi-card">
                 <div class="eni-kpi-label">Complétion des notes validées</div>
-                <div class="eni-kpi-value">{{ displayedReport.gradeCompletionRate ?? 0 }}<span class="fs-6 fw-normal text-muted"> %</span></div>
-                <div class="progress mt-2" style="height: 6px;">
+                <div class="eni-kpi-value">{{ reportExpectedGradeCount ? displayedReport.gradeCompletionRate ?? 0 : '—' }}<span v-if="reportExpectedGradeCount" class="fs-6 fw-normal text-muted"> %</span></div>
+                <div v-if="reportExpectedGradeCount" class="progress mt-2" style="height: 6px;">
                   <div class="progress-bar bg-primary" :style="{ width: `${displayedReport.gradeCompletionRate ?? 0}%` }" />
                 </div>
+                <div v-else class="small text-muted mt-1">Aucune note attendue</div>
               </article>
               <article class="eni-kpi-card">
                 <div class="eni-kpi-label">Réussite aux délibérations</div>
-                <div class="eni-kpi-value">{{ displayedReport.deliberationSuccessRate ?? 0 }}<span class="fs-6 fw-normal text-muted"> %</span></div>
-                <div class="progress mt-2" style="height: 6px;">
+                <div class="eni-kpi-value">{{ reportDeliberatedStudentCount ? displayedReport.deliberationSuccessRate ?? 0 : '—' }}<span v-if="reportDeliberatedStudentCount" class="fs-6 fw-normal text-muted"> %</span></div>
+                <div v-if="reportDeliberatedStudentCount" class="progress mt-2" style="height: 6px;">
                   <div class="progress-bar bg-success" :style="{ width: `${displayedReport.deliberationSuccessRate ?? 0}%` }" />
                 </div>
+                <div v-else class="small text-muted mt-1">Aucune délibération publiée</div>
               </article>
               <article class="eni-kpi-card">
-                <div class="eni-kpi-label">Demandes traitées</div>
-                <div class="eni-kpi-value">{{ displayedReport.requestsSummary?.resolutionRate ?? 0 }}<span class="fs-6 fw-normal text-muted"> %</span></div>
-                <div class="small text-muted mt-1">{{ displayedReport.requestsSummary?.resolved ?? 0 }} / {{ displayedReport.requestsSummary?.total ?? 0 }} résolue(s)</div>
+                <div class="eni-kpi-label">Demandes · département</div>
+                <div class="eni-kpi-value">{{ displayedReport.requestsSummary?.total ? displayedReport.requestsSummary.resolutionRate : '—' }}<span v-if="displayedReport.requestsSummary?.total" class="fs-6 fw-normal text-muted"> %</span></div>
+                <div class="small text-muted mt-1">{{ displayedReport.requestsSummary?.total ? `${displayedReport.requestsSummary.resolved} / ${displayedReport.requestsSummary.total} traitée(s)` : 'Aucune demande enregistrée' }}</div>
               </article>
               <article class="eni-kpi-card">
-                <div class="eni-kpi-label">Réclamations sur notes</div>
+                <div class="eni-kpi-label">Réclamations · département</div>
                 <div class="eni-kpi-value">{{ displayedReport.appealsSummary?.total ?? 0 }}</div>
                 <div class="small text-muted mt-1">
-                  {{ displayedReport.appealsSummary?.pending ?? 0 }} en attente · {{ displayedReport.appealsSummary?.accepted ?? 0 }} acceptée(s)
+                  {{ displayedReport.appealsSummary?.pending ?? 0 }} en attente · {{ displayedReport.appealsSummary?.accepted ?? 0 }} acceptée(s) · {{ displayedReport.appealsSummary?.rejected ?? 0 }} rejetée(s)
                 </div>
               </article>
             </div>
@@ -2670,14 +2899,14 @@ watch(selectedSemesterId, loadCurriculum)
                     <td>{{ row.validated_grades }} / {{ row.expected_grades }}</td>
                     <td>
                       <div class="d-flex align-items-center gap-2">
-                        <div class="progress flex-grow-1" style="height: 8px;">
+                        <div v-if="row.expected_grades" class="progress flex-grow-1" style="height: 8px;">
                           <div
                             class="progress-bar"
                             :class="row.completion_rate >= 100 ? 'bg-success' : row.completion_rate >= 50 ? 'bg-primary' : 'bg-warning'"
                             :style="{ width: `${row.completion_rate}%` }"
                           />
                         </div>
-                        <span class="small fw-semibold">{{ row.completion_rate }}%</span>
+                        <span class="small fw-semibold">{{ row.expected_grades ? `${row.completion_rate}%` : 'Aucune note attendue' }}</span>
                       </div>
                     </td>
                   </tr>
@@ -2710,7 +2939,7 @@ watch(selectedSemesterId, loadCurriculum)
                     <td>{{ delib.total_students }}</td>
                     <td class="text-success fw-semibold">{{ delib.validated_students }}</td>
                     <td class="text-danger">{{ delib.retake_students }}</td>
-                    <td><strong>{{ delib.success_rate }}%</strong></td>
+                    <td><strong>{{ delib.total_students ? `${delib.success_rate}%` : '—' }}</strong></td>
                   </tr>
                   <tr v-if="!(displayedReport.deliberationsSummary ?? []).length">
                     <td colspan="7" class="text-center text-muted py-3">Aucune délibération enregistrée pour ces filtres.</td>
@@ -2722,13 +2951,13 @@ watch(selectedSemesterId, loadCurriculum)
             <div v-show="reportSectionTab === 'demandes'" class="row g-3">
               <div class="col-md-6">
                 <div class="report-metric">
-                  <span>Demandes étudiantes (total / ouvertes / traitées)</span>
+                  <span>Demandes du département (toutes périodes) · total / ouvertes / traitées</span>
                   <strong>{{ displayedReport.requestsSummary?.total ?? 0 }} / {{ displayedReport.requestsSummary?.open ?? 0 }} / {{ displayedReport.requestsSummary?.resolved ?? 0 }}</strong>
                 </div>
               </div>
               <div class="col-md-6">
                 <div class="report-metric">
-                  <span>Réclamations de notes (en attente / acceptées / rejetées)</span>
+                  <span>Réclamations du département (toutes périodes) · en attente / acceptées / rejetées</span>
                   <strong>{{ displayedReport.appealsSummary?.pending ?? 0 }} / {{ displayedReport.appealsSummary?.accepted ?? 0 }} / {{ displayedReport.appealsSummary?.rejected ?? 0 }}</strong>
                 </div>
               </div>
@@ -2975,6 +3204,81 @@ watch(selectedSemesterId, loadCurriculum)
   border: 1px solid #e9edf1;
   border-radius: 8px;
   background: #fbfcfd;
+}
+
+.workflow-form > summary {
+  color: #173a61;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.department-retake-layout > [class*="col-"] {
+  display: flex;
+  flex-direction: column;
+}
+
+.department-retake-layout .workflow-form {
+  height: 100%;
+}
+
+.department-module-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.department-module-heading h2 {
+  margin: 0 0 2px;
+  color: #173a61;
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+.department-module-heading p {
+  margin: 0;
+  color: #6b7280;
+  font-size: 0.78rem;
+  font-weight: 400;
+}
+
+.department-module-heading--list {
+  margin-bottom: 12px;
+}
+
+.department-module-icon {
+  display: inline-grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  place-items: center;
+  border-radius: 50%;
+}
+
+.department-module-icon.is-gold { background: #fff0cf; color: #e8a82e; }
+.department-module-icon.is-purple { background: #f2dcff; color: #bd3cda; }
+
+.department-empty-hint {
+  margin: 0;
+  padding: 9px 10px;
+  border: 1px solid #dce4ec;
+  border-radius: 6px;
+  background: #f6f8fa;
+  color: #526371;
+  font-size: 0.8rem;
+}
+
+.department-report-state {
+  display: flex;
+  min-height: 120px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border: 1px dashed #d6dde5;
+  border-radius: 8px;
+  background: #fafbfc;
+  color: #637080;
+  font-size: 0.88rem;
 }
 
 .workflow-form label {

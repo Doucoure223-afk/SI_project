@@ -515,7 +515,7 @@ export const departmentApi = {
 
 export type WorkflowReferences = {
   academicYears: { id: string; label: string }[]
-  evaluationTypes: { id: string; code: string; label: string }[]
+  evaluationTypes: { id: string; code: string; categorie: string | null; label: string }[]
   teachingAssignments: { id: string; course_code: string; course_label: string; teacher: string }[]
 }
 export type GradeCampaign = {
