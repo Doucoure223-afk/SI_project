@@ -37,6 +37,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.ObjectMapper;
 
 /** Department-scoped academic workflows backed by the institutional data model. */
 @RestController
@@ -44,9 +45,11 @@ import org.springframework.web.server.ResponseStatusException;
 public class DepartmentWorkflowController {
   private static final long MAX_IMPORT_BYTES = 5 * 1024 * 1024;
   private final JdbcTemplate jdbc;
+  private final ObjectMapper objectMapper;
 
-  public DepartmentWorkflowController(JdbcTemplate jdbc) {
+  public DepartmentWorkflowController(JdbcTemplate jdbc, ObjectMapper objectMapper) {
     this.jdbc = jdbc;
+    this.objectMapper = objectMapper;
   }
 
   @GetMapping("/workflows/references")
@@ -1100,6 +1103,204 @@ public class DepartmentWorkflowController {
       @RequestParam(required = false) UUID filiereId,
       Authentication authentication) {
     verifyDepartmentAccess(departmentId, authentication);
+    return buildReport(departmentId, academicYearId, semesterId, filiereId);
+  }
+
+  @PostMapping("/rapports/archives")
+  @ResponseStatus(HttpStatus.CREATED)
+  @Transactional
+  public Map<String, Object> archiveReport(
+      @PathVariable UUID departmentId,
+      @RequestBody(required = false) ArchiveReportCommand input,
+      Authentication authentication) {
+    verifyDepartmentAccess(departmentId, authentication);
+    UUID academicYearId = input == null ? null : input.academicYearId();
+    UUID semesterId = input == null ? null : input.semesterId();
+    UUID filiereId = input == null ? null : input.filiereId();
+    Map<String, Object> snapshot = buildReport(departmentId, academicYearId, semesterId, filiereId);
+
+    String yearLabel = academicYearId == null ? "Toutes années" : jdbc.query(
+        "select libelle from annee_academique where id = ?",
+        rs -> rs.next() ? rs.getString(1) : "Année", academicYearId);
+    String semLabel = semesterId == null ? "Tous semestres" : jdbc.query(
+        "select libelle from semestre where id = ?",
+        rs -> rs.next() ? rs.getString(1) : "Semestre", semesterId);
+    String filiereLabel = filiereId == null ? "Toutes filières" : jdbc.query(
+        "select code from filiere where id = ?",
+        rs -> rs.next() ? rs.getString(1) : "Filière", filiereId);
+    String periodLabel = yearLabel + " · " + semLabel + " · " + filiereLabel;
+
+    String rawTitle = input == null || input.title() == null ? "" : input.title().trim();
+    String title = rawTitle.isBlank() ? "Bilan départemental — " + periodLabel : rawTitle;
+    if (title.length() > 200) title = title.substring(0, 200);
+
+    var versionSql = new StringBuilder("""
+        select coalesce(max(version_num), 0) from rapport_departement
+        where departement_id = ?
+        """);
+    var versionParams = new ArrayList<Object>();
+    versionParams.add(departmentId);
+    if (academicYearId != null) {
+      versionSql.append(" and annee_id = ? ");
+      versionParams.add(academicYearId);
+    } else {
+      versionSql.append(" and annee_id is null ");
+    }
+    if (semesterId != null) {
+      versionSql.append(" and semestre_id = ? ");
+      versionParams.add(semesterId);
+    } else {
+      versionSql.append(" and semestre_id is null ");
+    }
+    if (filiereId != null) {
+      versionSql.append(" and filiere_id = ? ");
+      versionParams.add(filiereId);
+    } else {
+      versionSql.append(" and filiere_id is null ");
+    }
+    Integer maxVer = jdbc.queryForObject(versionSql.toString(), Integer.class, versionParams.toArray());
+    int versionNum = (maxVer == null ? 0 : maxVer) + 1;
+
+    UUID reportId = UUID.randomUUID();
+    UUID actorId = userId(authentication);
+    String json = objectMapper.writeValueAsString(snapshot);
+    jdbc.update("""
+        insert into rapport_departement
+          (id, departement_id, titre, annee_id, semestre_id, filiere_id, periode_libelle,
+           version_num, genere_par_id, donnees_json)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?, cast(? as jsonb))
+        """, reportId, departmentId, title, academicYearId, semesterId, filiereId, periodLabel,
+        versionNum, actorId, json);
+    audit(actorId, "REPORT_ARCHIVED", "rapport_departement", reportId,
+        title + " (v" + versionNum + ")");
+    return Map.of(
+        "id", reportId,
+        "titre", title,
+        "version_num", versionNum,
+        "periode_libelle", periodLabel);
+  }
+
+  @GetMapping("/rapports/archives")
+  public List<Map<String, Object>> archivedReports(
+      @PathVariable UUID departmentId,
+      @RequestParam(required = false) UUID academicYearId,
+      @RequestParam(required = false) UUID semesterId,
+      @RequestParam(required = false) UUID filiereId,
+      @RequestParam(required = false, defaultValue = "TOUTES") String periode,
+      @RequestParam(required = false) LocalDate dateDebut,
+      @RequestParam(required = false) LocalDate dateFin,
+      @RequestParam(required = false, defaultValue = "") String q,
+      Authentication authentication) {
+    verifyDepartmentAccess(departmentId, authentication);
+    var sql = new StringBuilder("""
+        select r.id, r.titre, r.annee_id, aa.libelle as annee_libelle,
+               r.semestre_id, s.libelle as semestre_libelle,
+               r.filiere_id, f.code as filiere_code,
+               r.periode_libelle, r.version_num, r.date_generation, r.archive_le,
+               coalesce(u.login, '—') as author_login,
+               coalesce((r.donnees_json ->> 'gradeCompletionRate')::int, 0) as grade_completion_rate,
+               coalesce((r.donnees_json ->> 'deliberationSuccessRate')::int, 0) as deliberation_success_rate
+        from rapport_departement r
+        left join annee_academique aa on aa.id = r.annee_id
+        left join semestre s on s.id = r.semestre_id
+        left join filiere f on f.id = r.filiere_id
+        left join utilisateur u on u.id = r.genere_par_id
+        where r.departement_id = ?
+        """);
+    var params = new ArrayList<Object>();
+    params.add(departmentId);
+    if (academicYearId != null) {
+      sql.append(" and r.annee_id = ? ");
+      params.add(academicYearId);
+    }
+    if (semesterId != null) {
+      sql.append(" and r.semestre_id = ? ");
+      params.add(semesterId);
+    }
+    if (filiereId != null) {
+      sql.append(" and r.filiere_id = ? ");
+      params.add(filiereId);
+    }
+
+    ZoneId zone = ZoneId.systemDefault();
+    LocalDate today = LocalDate.now(zone);
+    Instant fromTs = null;
+    Instant toTs = null;
+    switch (normalize(periode)) {
+      case "JOUR" -> {
+        fromTs = today.atStartOfDay(zone).toInstant();
+        toTs = today.plusDays(1).atStartOfDay(zone).toInstant();
+      }
+      case "SEMAINE" -> {
+        fromTs = today.minusDays(6).atStartOfDay(zone).toInstant();
+        toTs = today.plusDays(1).atStartOfDay(zone).toInstant();
+      }
+      case "MOIS" -> {
+        fromTs = today.withDayOfMonth(1).atStartOfDay(zone).toInstant();
+        toTs = today.plusDays(1).atStartOfDay(zone).toInstant();
+      }
+      case "ANNEE" -> {
+        fromTs = today.withDayOfYear(1).atStartOfDay(zone).toInstant();
+        toTs = today.plusDays(1).atStartOfDay(zone).toInstant();
+      }
+      case "PERSONNALISEE" -> {
+        if (dateDebut != null) fromTs = dateDebut.atStartOfDay(zone).toInstant();
+        if (dateFin != null) toTs = dateFin.plusDays(1).atStartOfDay(zone).toInstant();
+      }
+      default -> {
+        // TOUTES
+      }
+    }
+    if (fromTs != null) {
+      sql.append(" and r.date_generation >= ? ");
+      params.add(Timestamp.from(fromTs));
+    }
+    if (toTs != null) {
+      sql.append(" and r.date_generation < ? ");
+      params.add(Timestamp.from(toTs));
+    }
+    if (q != null && !q.isBlank()) {
+      String pattern = "%" + q.trim().toLowerCase(Locale.ROOT) + "%";
+      sql.append(" and (lower(r.titre) like ? or lower(coalesce(r.periode_libelle, '')) like ? or lower(coalesce(u.login, '')) like ?) ");
+      params.add(pattern);
+      params.add(pattern);
+      params.add(pattern);
+    }
+    sql.append(" order by r.date_generation desc ");
+    return jdbc.queryForList(sql.toString(), params.toArray());
+  }
+
+  @GetMapping("/rapports/archives/{reportId}")
+  public Map<String, Object> archivedReportDetail(
+      @PathVariable UUID departmentId,
+      @PathVariable UUID reportId,
+      Authentication authentication) {
+    verifyDepartmentAccess(departmentId, authentication);
+    var rows = jdbc.queryForList("""
+        select r.id, r.titre, r.periode_libelle, r.version_num, r.date_generation,
+               coalesce(u.login, '—') as author_login,
+               r.donnees_json::text as donnees_json
+        from rapport_departement r
+        left join utilisateur u on u.id = r.genere_par_id
+        where r.id = ? and r.departement_id = ?
+        """, reportId, departmentId);
+    if (rows.isEmpty()) throw notFound("Rapport archivé introuvable dans ce département.");
+    var row = rows.getFirst();
+    Map<?, ?> parsed = objectMapper.readValue(String.valueOf(row.get("donnees_json")), Map.class);
+    return Map.of(
+        "id", row.get("id"),
+        "titre", row.get("titre"),
+        "periode_libelle", row.get("periode_libelle"),
+        "version_num", row.get("version_num"),
+        "date_generation", row.get("date_generation"),
+        "author_login", row.get("author_login"),
+        "report", parsed);
+  }
+
+  public record ArchiveReportCommand(String title, UUID academicYearId, UUID semesterId, UUID filiereId) {}
+
+  private Map<String, Object> buildReport(
+      UUID departmentId, UUID academicYearId, UUID semesterId, UUID filiereId) {
     Map<String, Object> report = new LinkedHashMap<>();
     report.put("generatedAt", Instant.now());
     report.put("department", jdbc.queryForMap(
