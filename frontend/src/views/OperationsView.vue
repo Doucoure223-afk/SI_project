@@ -18,14 +18,9 @@ import SkyLearnLayout from '../components/SkyLearnLayout.vue'
 
     <div class="sky-panel">
       <h2 class="h5">Opérations académiques sécurisées</h2>
-      <p>
-        Les anciens outils d’importation et de calcul non rattachés à un département ont été désactivés.
-        Ils pouvaient contourner les campagnes, l’historique des notes et les contrôles de validation.
-      </p>
       <p class="mb-0">
-        Utilisez l’espace départemental pour ouvrir une campagne, importer un fichier et faire valider la soumission.
-        Le calcul officiel des résultats attend la validation du règlement pédagogique et des règles de jury.
-        <RouterLink to="/">Ouvrir l’espace départemental</RouterLink>
+        Gérez les campagnes et soumettez les notes depuis l’espace départemental. Les résultats officiels sont calculés après validation des règles pédagogiques.
+        <RouterLink to="/"> Ouvrir l’espace départemental</RouterLink>
       </p>
     </div>
   </SkyLearnLayout>

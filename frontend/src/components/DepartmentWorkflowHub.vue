@@ -54,7 +54,6 @@ type ModuleKey =
 const props = defineProps<{ departmentId: string; activeModule: ModuleKey | null }>()
 const emit = defineEmits<{
   'update:activeModule': [value: ModuleKey | null]
-  close: []
 }>()
 
 const modules: { key: ModuleKey; title: string }[] = [
@@ -1183,8 +1182,8 @@ watch(selectedSemesterId, loadCurriculum)
     <section v-if="activeModule" class="sky-panel workflow-content mt-3" aria-live="polite">
       <div class="d-flex justify-content-between align-items-start gap-2 mb-3 no-print">
         <div>
-          <div class="table-title mb-1">{{ modules.find((item) => item.key === activeModule)?.title }}</div>
-          <p class="small text-muted mb-0">{{ report?.department.label ?? 'Département' }} · Données synchronisées en temps réel</p>
+          <h1 class="title-1 mb-1">{{ modules.find((item) => item.key === activeModule)?.title }}</h1>
+          <p class="small text-muted mb-0">{{ report?.department.label ?? 'Département' }}</p>
         </div>
         <div class="d-flex flex-wrap gap-2">
           <button
@@ -1220,7 +1219,6 @@ watch(selectedSemesterId, loadCurriculum)
             <i class="fas fa-info-circle me-1" aria-hidden="true" />Politique des notes
           </button>
           <button class="btn btn-light btn-sm" type="button" :disabled="loading || saving" @click="loadWorkflows">Actualiser</button>
-          <button class="btn btn-outline-secondary btn-sm" type="button" @click="activeModule = null; emit('close')">Retour au tableau de bord</button>
         </div>
       </div>
       <p v-if="error" class="alert alert-danger py-2 small no-print" role="alert">{{ error }}</p>

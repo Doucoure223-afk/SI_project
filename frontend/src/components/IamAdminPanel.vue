@@ -326,11 +326,12 @@ watch(
     <p v-if="feedback" class="alert alert-success py-2" role="status">{{ feedback }}</p>
 
     <template v-if="mode === 'accounts'">
-      <div class="d-flex flex-wrap gap-2 mb-3" role="tablist" aria-label="Sous-sections rôles et habilitations">
+      <div class="d-flex flex-wrap gap-2 mb-3" role="group" aria-label="Sous-sections rôles et habilitations">
         <button
           type="button"
           class="btn btn-sm"
           :class="iamSubView === 'users' && !selectedDetail ? 'btn-primary' : 'btn-outline-secondary'"
+          :aria-pressed="iamSubView === 'users' && !selectedDetail"
           @click="iamSubView = 'users'; selectedDetail = null; selectedRoleCatalog = null"
         >
           <i class="fas fa-users me-1" aria-hidden="true" />Comptes utilisateurs ({{ usersTotal }})
@@ -339,6 +340,7 @@ watch(
           type="button"
           class="btn btn-sm"
           :class="iamSubView === 'roles' ? 'btn-primary' : 'btn-outline-secondary'"
+          :aria-pressed="iamSubView === 'roles'"
           @click="iamSubView = 'roles'; selectedDetail = null"
         >
           <i class="fas fa-shield-alt me-1" aria-hidden="true" />Profils &amp; droits expliqués
@@ -347,6 +349,7 @@ watch(
           type="button"
           class="btn btn-sm"
           :class="iamSubView === 'create' ? 'btn-primary' : 'btn-outline-secondary'"
+          :aria-pressed="iamSubView === 'create'"
           @click="iamSubView = 'create'; selectedDetail = null; selectedRoleCatalog = null"
         >
           <i class="fas fa-user-plus me-1" aria-hidden="true" />Créer un compte interne

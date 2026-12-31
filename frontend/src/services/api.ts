@@ -238,9 +238,7 @@ export function isServiceUnavailableError(reason: unknown): boolean {
 }
 
 export async function getDashboard(): Promise<Dashboard> {
-  const response = await fetch(`${apiUrl}/dashboard`)
-  if (!response.ok) throw new Error('Le tableau de bord est indisponible.')
-  return response.json() as Promise<Dashboard>
+  return request<Dashboard>('/dashboard')
 }
 
 export type Department = { id: string; code: string; libelle: string; actif: boolean }
@@ -1358,6 +1356,32 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.status === 204 ? (undefined as T) : (response.json() as Promise<T>)
 }
 
+export type StudentRecord = {
+  id: string
+  matricule: string
+  nom: string
+  prenoms: string
+  date_naissance: string | null
+  email: string | null
+  telephone: string | null
+  statut: string
+  account_id: string | null
+  account_login: string | null
+  account_statut: string | null
+  account_last_login: string | null
+  numero_inscription: string | null
+  date_inscription: string | null
+  enrollment_status: string | null
+  academic_year: string | null
+  department_code: string | null
+  department: string | null
+  filiere: string | null
+  programme_code: string | null
+  programme_version: string | null
+  class_label: string | null
+  class_level: string | null
+}
+
 export const administrationApi = {
   resources: () => request<Resource[]>('/admin/resources'),
   announcements: () => request<ManagedAnnouncement[]>('/admin/annonces'),
@@ -1412,19 +1436,7 @@ export const administrationApi = {
     body: JSON.stringify(payload),
   }),
   listStudentRecords: (q = '') =>
-    request<{
-      id: string
-      matricule: string
-      nom: string
-      prenoms: string
-      date_naissance: string | null
-      email: string | null
-      telephone: string | null
-      statut: string
-      account_id: string | null
-      account_login: string | null
-      account_statut: string | null
-    }[]>(`/admin/students${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`),
+    request<StudentRecord[]>(`/admin/students${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`),
   findStudentDuplicates: (params: { matricule?: string; nom?: string; prenoms?: string; email?: string }) => {
     const search = new URLSearchParams()
     if (params.matricule) search.set('matricule', params.matricule)

@@ -163,11 +163,12 @@ onMounted(() => {
 <template>
   <section class="notification-center">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-      <div class="d-flex flex-wrap gap-2" role="tablist" aria-label="Vue des notifications">
+      <div class="d-flex flex-wrap gap-2" role="group" aria-label="Vue des notifications">
         <button
           type="button"
           class="btn btn-sm"
           :class="filters.vue === 'ACTIVES' ? 'btn-primary' : 'btn-outline-secondary'"
+          :aria-pressed="filters.vue === 'ACTIVES'"
           @click="filters.vue = 'ACTIVES'; loadNotifications()"
         >
           Boîte active
@@ -182,6 +183,7 @@ onMounted(() => {
           type="button"
           class="btn btn-sm"
           :class="filters.vue === 'ARCHIVES' ? 'btn-primary' : 'btn-outline-secondary'"
+          :aria-pressed="filters.vue === 'ARCHIVES'"
           @click="filters.vue = 'ARCHIVES'; loadNotifications()"
         >
           <i class="fas fa-archive me-1" aria-hidden="true" />

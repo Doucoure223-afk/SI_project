@@ -70,6 +70,13 @@ function readTeacherTabFromUrl(): TeacherSection {
   return TEACHER_VIEWS.includes(tab as TeacherSection) ? (tab as TeacherSection) : 'cours'
 }
 const view = ref<TeacherSection>(readTeacherTabFromUrl())
+const teacherViewTitle = computed(() => ({
+  cours: 'Mes cours',
+  planning: 'Emploi du temps',
+  notes: 'Saisie des notes',
+  submissions: 'Historique des soumissions',
+  notifications: 'Notifications',
+})[view.value])
 const notesMenuOpen = ref(view.value === 'notes' || view.value === 'submissions')
 const notifications = ref<Awaited<ReturnType<typeof teacherPortalApi.notifications>>>([])
 watch(view, (nextView) => {
@@ -501,7 +508,7 @@ function disconnect() {
     role-label="Enseignant"
     :roles="['ENSEIGNANT']"
     :user-label="profile ? `${profile.prenoms} ${profile.nom}` : 'EN'"
-    :user-subtitle="profile ? `${profile.prenoms} ${profile.nom}` : 'Connexion requise'"
+    :user-subtitle="profile ? profile.code : 'Connexion requise'"
     search-placeholder="Rechercher dans mon espace"
     :show-search="false"
     :show-navigation="authenticated"
@@ -596,8 +603,8 @@ function disconnect() {
 
     <template v-else>
       <PageHeader
-        :title="`Bonjour ${profile?.prenoms ?? ''} ${profile?.nom ?? ''}`.trim()"
-        :subtitle="`${profile?.code ?? ''} · cours, emploi du temps et notes`"
+        :title="teacherViewTitle"
+        :subtitle="`${profile?.prenoms ?? ''} ${profile?.nom ?? ''} · ${profile?.code ?? ''}`.trim()"
       >
         <template #actions>
           <button class="btn btn-outline-secondary btn-sm" type="button" :disabled="loading" @click="loadWorkspace">Actualiser</button>
@@ -606,17 +613,6 @@ function disconnect() {
 
       <p v-if="error" class="alert alert-danger py-2" role="alert">{{ error }}</p>
       <p v-if="notice" class="alert alert-success py-2" role="status">{{ notice }}</p>
-
-      <div class="eni-section-tabs" role="tablist" aria-label="Modules enseignant">
-        <button class="eni-section-tab" :class="{ 'is-active': view === 'cours' }" type="button" @click="view = 'cours'">Mes cours</button>
-        <button class="eni-section-tab" :class="{ 'is-active': view === 'planning' }" type="button" @click="view = 'planning'">Emploi du temps</button>
-        <button class="eni-section-tab" :class="{ 'is-active': view === 'notes' }" type="button" @click="view = 'notes'">Saisie &amp; import</button>
-        <button class="eni-section-tab" :class="{ 'is-active': view === 'submissions' }" type="button" @click="view = 'submissions'">Historique des soumissions</button>
-        <button class="eni-section-tab" :class="{ 'is-active': view === 'notifications' }" type="button" @click="view = 'notifications'">
-          Notifications
-          <span v-if="notifications.some((n) => n.statut !== 'LUE')" class="ms-1">({{ notifications.filter((n) => n.statut !== 'LUE').length }})</span>
-        </button>
-      </div>
 
       <section v-if="view === 'cours'" id="teacher-courses" class="sky-panel">
         <h2 class="h5">Mes affectations actives</h2>
@@ -678,8 +674,7 @@ function disconnect() {
       </section>
 
       <section v-else-if="view === 'planning'" id="teacher-schedule" class="sky-panel">
-        <h2 class="h5">Emploi du temps</h2>
-        <p class="small text-muted">Les séances provisoires et publiées apparaissent ici. Les séances annulées sont masquées.</p>
+        <p class="small text-muted">Les séances annulées sont masquées.</p>
         <div class="table-responsive">
           <table class="sky-table table table-sm">
             <thead><tr><th>Date</th><th>Heures</th><th>Cours</th><th>Promotion</th><th>Salle</th><th>État</th></tr></thead>
@@ -696,8 +691,7 @@ function disconnect() {
         </div>
       </section>
 
-      <section v-else id="teacher-grades" class="sky-panel">
-        <h2 class="h5">Saisie et soumission des notes</h2>
+      <section v-else-if="view === 'notes'" id="teacher-grades" class="sky-panel">
         <div class="eni-step-strip" aria-label="Étapes de gestion des notes">
           <span class="eni-step-pill" :class="courses.length ? 'is-done' : 'is-current'">1. Cours ({{ courses.length }})</span>
           <span class="eni-step-pill" :class="selectedEvaluation ? 'is-done' : 'is-current'">2. Évaluation</span>
@@ -705,7 +699,7 @@ function disconnect() {
           <span class="eni-step-pill" :class="importPreview && !importPreview.blockingErrors.length ? 'is-done' : ''">4. Contrôle du fichier</span>
           <span class="eni-step-pill" :class="submissions.length ? 'is-done' : ''">5. Soumission ({{ submissions.length }})</span>
         </div>
-        <p class="small text-muted">Toutes les notes sont sur 20, avec deux décimales au maximum. Vous pouvez enregistrer et soumettre plusieurs fois avant la fermeture de l’accès.</p>
+        <p class="small text-muted">Notes sur 20, deux décimales maximum. Saisie et soumission possibles tant que l’accès est ouvert.</p>
         <div class="eni-subfilter-pills mb-3" role="group" aria-label="Mode de saisie des notes">
           <button
             type="button"
@@ -726,7 +720,7 @@ function disconnect() {
         </div>
 
         <template v-if="gradeEntryMode === 'matrix'">
-          <label class="form-label" for="teacher-course-group">Cours et session (toutes les notes de classe + examen sur une seule grille)</label>
+          <label class="form-label" for="teacher-course-group">Cours et session</label>
           <select
             id="teacher-course-group"
             class="form-select mb-3"
@@ -903,7 +897,6 @@ function disconnect() {
       </section>
 
       <section v-if="view === 'submissions'" id="teacher-submissions" class="sky-panel">
-        <h2 class="h5 mb-3">Historique des soumissions</h2>
         <div class="table-responsive">
           <table class="sky-table table table-sm">
             <thead><tr><th>Date</th><th>Cours / évaluation</th><th>Notes</th><th>État</th><th>Retour</th></tr></thead>
@@ -920,7 +913,6 @@ function disconnect() {
       </section>
 
       <section v-if="view === 'notifications'" id="teacher-notifications" class="sky-panel">
-        <h2 class="h5 mb-3">Notifications enseignant</h2>
         <NotificationCenterPanel />
       </section>
     </template>

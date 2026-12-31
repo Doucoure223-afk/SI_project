@@ -36,6 +36,17 @@ describe('AdministrationView', () => {
           linked: [],
         })
       }
+      if (url.endsWith('/admin/students')) {
+        return response([{
+          id: 'student-record-1', matricule: 'ENI-2026-001', nom: 'Traoré', prenoms: 'Aminata',
+          date_naissance: '2004-05-12', email: 'aminata@example.test', telephone: '+223 70 00 00 00',
+          statut: 'ACTIF', account_id: 'account-1', account_login: 'aminata', account_statut: 'ACTIF',
+          account_last_login: '2026-12-30T10:30:00', numero_inscription: 'INS-2026-001',
+          date_inscription: '2026-10-10', enrollment_status: 'VALIDEE', academic_year: '2026-2027',
+          department_code: 'INFO', department: 'Informatique', filiere: 'Génie logiciel',
+          programme_code: 'LIC-GL', programme_version: '2026.1', class_label: 'Licence 2', class_level: 'L2',
+        }])
+      }
       if (url.endsWith('/admin/etudiant/columns')) return response([])
       if (url.endsWith('/admin/etudiant?limit=100')) return response([])
       return response([])
@@ -55,13 +66,35 @@ describe('AdministrationView', () => {
 
     expect(wrapper.text()).toContain('Créer un compte étudiant')
     expect(wrapper.text()).toContain('Aucun dossier étudiant actif sans compte')
-    expect(wrapper.text()).toContain('Créer un compte de chef de département')
-    expect(wrapper.text()).toContain('ENS-001 — Diallo Moussa')
-    expect(wrapper.text()).toContain('Créer un compte enseignant')
-    expect(wrapper.text()).toContain('ENS-002 — Coulibaly Awa')
-    expect(wrapper.text()).toContain('Informatique')
+    expect(wrapper.text()).toContain('Télécharger PDF')
     expect(wrapper.text()).toContain('Réinitialiser le mot de passe étudiant')
     expect(wrapper.text()).toContain('ENI-2026-001 — Traoré Aminata (etud)')
+
+    const writtenDocument = vi.fn()
+    const print = vi.fn()
+    const printWindow = {
+      document: { open: vi.fn(), write: writtenDocument, close: vi.fn() },
+      focus: vi.fn(),
+      print,
+    } as unknown as Window
+    const openWindow = vi.spyOn(window, 'open').mockReturnValue(printWindow)
+    vi.useFakeTimers()
+    await wrapper.get('[aria-label="Télécharger la fiche PDF de Aminata Traoré"]').trigger('click')
+    expect(openWindow).toHaveBeenCalledWith('', '_blank')
+    expect(String(writtenDocument.mock.calls[0]?.[0])).toContain('Génie logiciel')
+    expect(String(writtenDocument.mock.calls[0]?.[0])).toContain('2026-2027')
+    await vi.advanceTimersByTimeAsync(250)
+    expect(print).toHaveBeenCalledOnce()
+    vi.useRealTimers()
+
+    await wrapper.get('.eni-subfilter-pill[aria-pressed="false"]').trigger('click')
+    expect(wrapper.text()).toContain('Créer un compte enseignant')
+    expect(wrapper.text()).toContain('ENS-002 — Coulibaly Awa')
+
+    await wrapper.findAll('.eni-subfilter-pill').find((button) => button.text().includes('Chefs de département'))!.trigger('click')
+    expect(wrapper.text()).toContain('Créer un compte de chef de département')
+    expect(wrapper.text()).toContain('ENS-001 — Diallo Moussa')
+    expect(wrapper.text()).toContain('Informatique')
 
     await wrapper.get('#student-password-reset-account').setValue('student-1')
     await wrapper.get('#student-password-reset-password').setValue('Nouveau-secret-valide-2026!')
@@ -77,6 +110,7 @@ describe('AdministrationView', () => {
     expect(wrapper.text()).toContain('Mot de passe réinitialisé')
 
     await wrapper.findAll('[role="tab"], .eni-section-tab').find((b) => b.text().includes('Dossiers étudiants'))!.trigger('click')
-    expect(wrapper.text()).toContain('Dossiers étudiants (Recherche & Création anti-doublon)')
+    expect(wrapper.text()).toContain('Dossiers étudiants')
+    expect(wrapper.text()).toContain('Créer un dossier, vérifier les doublons et retrouver un étudiant.')
   })
 })

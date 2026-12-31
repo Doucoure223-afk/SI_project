@@ -135,6 +135,53 @@ const visibleProgrammes = computed(() => {
       .includes(term),
   )
 })
+const dashboardClasses = computed(() => pilotageHeadcounts.value?.parClasse ?? [])
+const dashboardFields = computed(() => pilotageHeadcounts.value?.parFiliere ?? [])
+const dashboardGroups = computed(() => pilotageHeadcounts.value?.parGroupe ?? [])
+const maxClassSize = computed(() => Math.max(1, ...dashboardClasses.value.map((item) => item.total)))
+const annualEnrollmentItems = computed(() => pilotageHeadcounts.value?.evolutionAnnuelle ?? [])
+const maxAnnualEnrollment = computed(() => Math.max(1, ...annualEnrollmentItems.value.map((item) => item.total)))
+const annualEnrollmentPoints = computed(() => {
+  const items = annualEnrollmentItems.value
+  const width = 620
+  const left = 48
+  const bottom = 246
+  const top = 18
+  return items.map((item, index) => ({
+    ...item,
+    x: items.length < 2 ? left + width / 2 : left + (index * width) / (items.length - 1),
+    y: bottom - (item.total / maxAnnualEnrollment.value) * (bottom - top),
+  }))
+})
+const annualEnrollmentPath = computed(() => {
+  const points = annualEnrollmentPoints.value
+  if (!points.length) return ''
+  if (points.length === 1) return `M ${points[0]!.x} ${points[0]!.y}`
+  return points.slice(1).reduce((path, point, index) => {
+    const previous = points[index]!
+    const middleX = (previous.x + point.x) / 2
+    return `${path} Q ${middleX} ${previous.y} ${middleX} ${(previous.y + point.y) / 2} T ${point.x} ${point.y}`
+  }, `M ${points[0]!.x} ${points[0]!.y}`)
+})
+const gradeChartItems = computed(() => pilotageProgression.value?.items ?? [])
+const maxGradeChartValue = computed(() => Math.max(1, ...gradeChartItems.value.map((item) => item.attendus)))
+const gradeProgressSummary = computed(() => {
+  const expected = gradeChartItems.value.reduce((total, item) => total + item.attendus, 0)
+  const received = gradeChartItems.value.reduce((total, item) => total + item.recus, 0)
+  return { expected, received, percent: expected ? Math.round((received / expected) * 100) : 0 }
+})
+const donutPalette = ['#ff5991', '#ffb900', '#32a5eb', '#a94aff', '#49c1c3']
+function distributionDonut(items: { label: string; total: number }[]) {
+  const total = items.reduce((sum, item) => sum + item.total, 0)
+  if (!total) return 'conic-gradient(#e5e7eb 0deg 360deg)'
+  let cursor = 0
+  const stops = items.map((item, index) => {
+    const start = cursor
+    cursor += (item.total / total) * 360
+    return `${donutPalette[index % donutPalette.length]} ${start}deg ${cursor}deg`
+  })
+  return `conic-gradient(${stops.join(', ')})`
+}
 
 function applySectionFromQuery(sectionParam: unknown) {
   if (typeof sectionParam !== 'string') return
@@ -445,7 +492,7 @@ onMounted(async () => {
     :role-label="authenticated ? overview?.roleLabel ?? 'Utilisateur autorisé' : 'Invité'"
     :user-label="authenticated ? login : 'EN'"
     :user-subtitle="authenticated ? departmentLabel : 'Connexion requise'"
-    search-placeholder="Rechercher un programme"
+    search-placeholder="Rechercher tout… #cours, #programmes, #quiz, #actualités, #événements"
     logout-to="/"
     @logout="disconnect"
   >
@@ -569,7 +616,7 @@ onMounted(async () => {
       </li>
     </template>
 
-    <nav v-if="authenticated" style="--bs-breadcrumb-divider: '>'" aria-label="breadcrumb">
+    <nav v-if="authenticated && activeSidebarItem !== 'dashboard'" style="--bs-breadcrumb-divider: '>'" aria-label="breadcrumb">
       <ol class="breadcrumb">
         <li class="breadcrumb-item"><RouterLink to="/">Accueil</RouterLink></li>
         <li class="breadcrumb-item active" aria-current="page">
@@ -666,10 +713,9 @@ onMounted(async () => {
 
     <!-- Tableau de bord -->
     <template v-else-if="overview">
-      <div id="department-dashboard" class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 no-print">
+      <div id="department-dashboard" class="department-dashboard-heading d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 no-print" :class="{ 'dashboard-heading-active': activeSidebarItem === 'dashboard' }">
         <h1 v-if="activeSidebarItem === 'dashboard'" class="title-1 mb-0">Tableau de bord</h1>
         <h1 v-else-if="activeSidebarItem === 'assignments'" class="title-1 mb-0">Affectations pédagogiques</h1>
-        <h1 v-else-if="activeSidebarItem === 'enrollment'" class="title-1 mb-0">Scolarité</h1>
         <div class="d-flex align-items-center gap-2">
           <select
             v-if="selectableDepartments.length > 1"
@@ -697,17 +743,12 @@ onMounted(async () => {
         </div>
       </div>
 
-      <p v-if="activeSidebarItem === 'dashboard'" class="text-muted mb-3">
-        Bonjour, <strong>{{ login }}</strong> — aperçu de <strong>{{ overview.department.label }}</strong>.
-      </p>
-
       <p v-if="error" class="alert alert-danger py-2" role="alert">{{ error }}</p>
 
       <DepartmentWorkflowHub
         v-model:active-module="activeWorkflowModule"
         :department-id="selectedDepartment"
         @update:active-module="(mod) => { if (mod) selectWorkflowModule(mod) }"
-        @close="activeSidebarItem = 'dashboard'"
       />
 
       <DepartmentEnrollmentHub
@@ -717,44 +758,94 @@ onMounted(async () => {
       />
 
       <template v-if="activeSidebarItem === 'dashboard'">
-      <div class="row users-count px-1 mb-3">
-        <div class="col-6 col-md-3 mb-3 px-2">
-          <div class="card-count p-3">
-            <h3><i class="fas fa-user-graduate bg-light-aqua" /></h3>
-            <div class="text-right">
-              Inscriptions validées
-              <h2>{{ overview.validatedEnrollments.toLocaleString('fr-FR') }}</h2>
+      <div class="department-dashboard-content">
+      <section class="department-kpi-grid" aria-label="Indicateurs du département">
+        <article v-for="metric in [
+          { label: 'Étudiants', value: overview.validatedEnrollments, icon: 'fa-user-graduate', tone: 'teal' },
+          { label: 'Programmes', value: overview.activePrograms, icon: 'fa-book-open', tone: 'gold' },
+          { label: 'Éléments de cours', value: overview.courseUnits, icon: 'fa-chalkboard', tone: 'rose' },
+          { label: 'Enseignants', value: overview.activeTeachers, icon: 'fa-chalkboard-teacher', tone: 'violet' },
+          { label: 'Dossiers en attente', value: pilotageHeadcounts?.dossiersIncomplets ?? 0, icon: 'fa-hourglass-half', tone: 'rose' },
+          { label: 'Classes', value: dashboardClasses.length, icon: 'fa-layer-group', tone: 'violet' },
+          { label: 'Affectations', value: assignments.length, icon: 'fa-chalkboard-teacher', tone: 'gold' },
+          { label: 'Évaluations', value: pilotageProgression?.total ?? 0, icon: 'fa-clipboard-check', tone: 'teal' },
+        ]" :key="metric.label" class="department-kpi-card">
+          <span class="department-kpi-icon" :class="`tone-${metric.tone}`"><i class="fas" :class="metric.icon" aria-hidden="true" /></span>
+          <span class="department-kpi-divider" aria-hidden="true" />
+          <div class="department-kpi-copy"><span>{{ metric.label }}</span><strong>{{ metric.value.toLocaleString('fr-FR') }}</strong></div>
+        </article>
+      </section>
+
+      <section class="department-chart-grid" aria-label="Graphiques du département">
+        <article class="sky-panel dashboard-chart-panel">
+          <h2>Évolution des inscriptions</h2>
+          <div class="dashboard-chart-legend"><span class="chart-legend-key cyan-key" /> Étudiants</div>
+          <div v-if="annualEnrollmentPoints.length" class="line-chart-wrap">
+            <svg class="line-chart" viewBox="0 0 720 300" role="img" aria-label="Évolution annuelle des inscriptions">
+              <g class="chart-grid-lines"><line v-for="tick in 5" :key="tick" x1="48" :y1="18 + (tick - 1) * 57" x2="684" :y2="18 + (tick - 1) * 57" /></g>
+              <g class="chart-axis-labels"><text v-for="tick in 5" :key="tick" x="36" :y="22 + (tick - 1) * 57" text-anchor="end">{{ Math.round(maxAnnualEnrollment * (5 - tick) / 4) }}</text></g>
+              <path class="line-chart-area" :d="`${annualEnrollmentPath} L ${annualEnrollmentPoints[annualEnrollmentPoints.length - 1]?.x ?? 48} 246 L ${annualEnrollmentPoints[0]?.x ?? 48} 246 Z`" />
+              <path class="line-chart-line" :d="annualEnrollmentPath" />
+              <g v-for="point in annualEnrollmentPoints" :key="point.id"><circle class="line-chart-point" :cx="point.x" :cy="point.y" r="4" /><text class="chart-x-label" :x="point.x" y="276" text-anchor="middle">{{ point.annee }}</text></g>
+            </svg>
+          </div>
+          <p v-else class="dashboard-empty">Aucune évolution annuelle disponible.</p>
+        </article>
+
+        <article class="sky-panel dashboard-chart-panel">
+          <h2>Inscriptions par classe</h2>
+          <div class="dashboard-chart-legend"><span class="chart-legend-key gold-key" /> Étudiants</div>
+          <div v-if="dashboardClasses.length" class="column-chart" role="list" aria-label="Étudiants par classe">
+            <div class="column-chart-y-axis"><span>{{ maxClassSize }}</span><span>{{ Math.round(maxClassSize * .66) }}</span><span>{{ Math.round(maxClassSize * .33) }}</span><span>0</span></div>
+            <div class="column-chart-plot"><div v-for="(item, index) in dashboardClasses" :key="item.id" class="column-chart-group" role="listitem">
+              <div class="column-chart-bars"><span class="column-chart-bar" :class="`bar-tone-${index % 5}`" :style="{ height: `${Math.max(2, (item.total / maxClassSize) * 100)}%` }" :title="`${item.code}: ${item.total}`" /></div>
+              <span class="chart-x-label">{{ item.code }}</span>
+            </div></div>
+          </div>
+          <p v-else class="dashboard-empty">Aucune classe active.</p>
+        </article>
+      </section>
+
+      <section class="department-chart-grid dashboard-lower-grid" aria-label="Performance et activités récentes">
+        <article class="sky-panel dashboard-chart-panel">
+          <h2>Progression des notes (performance)</h2>
+          <div class="dashboard-chart-legend"><span class="chart-legend-key pink-key" /> Notes reçues</div>
+          <div v-if="gradeChartItems.length" class="grade-column-chart" role="list" aria-label="Notes reçues et attendues par évaluation">
+            <div v-for="item in gradeChartItems.slice(0, 6)" :key="item.evaluation_id" class="grade-column-group" role="listitem">
+              <div class="grade-column-bars"><span class="grade-column-bar grade-expected" :style="{ height: `${Math.max(2, (item.attendus / maxGradeChartValue) * 100)}%` }" :title="`${item.attendus} attendues`" /><span class="grade-column-bar grade-received" :style="{ height: `${Math.max(2, (item.recus / maxGradeChartValue) * 100)}%` }" :title="`${item.recus} reçues`" /></div>
+              <span class="chart-x-label">{{ item.code_ec }}</span>
             </div>
           </div>
+          <p v-else class="dashboard-empty">Aucune évaluation enregistrée.</p>
+        </article>
+        <article class="sky-panel dashboard-chart-panel latest-activities-panel">
+          <h2>Dernières activités</h2><p class="latest-activities-empty">Aucune activité récente</p>
+        </article>
+      </section>
+
+      <section class="department-demographics sky-panel" aria-labelledby="department-demographics-title">
+        <h2 id="department-demographics-title">Démographie du département</h2>
+        <div class="department-demographics-grid">
+          <article class="demographic-card">
+            <h3>Étudiants par filière</h3>
+            <div class="donut-legend"><span v-for="(item, index) in dashboardFields" :key="item.id"><i :style="{ backgroundColor: donutPalette[index % donutPalette.length] }" />{{ item.label }} · {{ item.total }}</span></div>
+            <div v-if="dashboardFields.length > 1" class="donut-chart" :style="{ background: distributionDonut(dashboardFields) }" role="img" aria-label="Répartition des étudiants par filière"><span>{{ pilotageHeadcounts?.totalActifs ?? 0 }}</span></div>
+            <p v-else class="demographic-single-value">{{ pilotageHeadcounts?.totalActifs ?? 0 }} <span>étudiant(s)</span></p>
+          </article>
+          <article class="demographic-card">
+            <h3>Étudiants par classe</h3>
+            <div class="donut-legend"><span v-for="(item, index) in dashboardClasses" :key="item.id"><i :style="{ backgroundColor: donutPalette[index % donutPalette.length] }" />{{ item.code }} · {{ item.total }}</span></div>
+            <div v-if="dashboardClasses.length > 1" class="donut-chart" :style="{ background: distributionDonut(dashboardClasses) }" role="img" aria-label="Répartition par classe"><span>{{ pilotageHeadcounts?.totalActifs ?? 0 }}</span></div>
+            <p v-else class="demographic-single-value">{{ pilotageHeadcounts?.totalActifs ?? 0 }} <span>étudiant(s)</span></p>
+          </article>
+          <article class="demographic-card">
+            <h3>Étudiants par groupe</h3>
+            <div class="donut-legend"><span v-for="(item, index) in dashboardGroups" :key="item.code"><i :style="{ backgroundColor: donutPalette[index % donutPalette.length] }" />{{ item.label }} · {{ item.total }}</span><span v-if="!dashboardGroups.length">Aucun groupe renseigné</span></div>
+            <div v-if="dashboardGroups.length > 1" class="donut-chart" :style="{ background: distributionDonut(dashboardGroups) }" role="img" aria-label="Répartition par groupe"><span>{{ dashboardGroups.reduce((total, item) => total + item.total, 0) }}</span></div>
+            <p v-else class="demographic-single-value">{{ dashboardGroups.reduce((total, item) => total + item.total, 0) }} <span>étudiant(s)</span></p>
+          </article>
         </div>
-        <div class="col-6 col-md-3 mb-3 px-2">
-          <div class="card-count p-3">
-            <h3><i class="fas fa-book-open bg-light-orange" /></h3>
-            <div class="text-right">
-              Programmes actifs
-              <h2>{{ overview.activePrograms.toLocaleString('fr-FR') }}</h2>
-            </div>
-          </div>
-        </div>
-        <div class="col-6 col-md-3 mb-3 px-2">
-          <div class="card-count p-3">
-            <h3><i class="fas fa-chalkboard bg-light-red" /></h3>
-            <div class="text-right">
-              Éléments de cours
-              <h2>{{ overview.courseUnits.toLocaleString('fr-FR') }}</h2>
-            </div>
-          </div>
-        </div>
-        <div class="col-6 col-md-3 mb-3 px-2">
-          <div class="card-count p-3">
-            <h3><i class="fas fa-chalkboard-teacher bg-light-purple" /></h3>
-            <div class="text-right">
-              Enseignants actifs
-              <h2>{{ overview.activeTeachers.toLocaleString('fr-FR') }}</h2>
-            </div>
-          </div>
-        </div>
-      </div>
+      </section>
 
       <div class="row g-3 mb-3">
         <div class="col-lg-8">
@@ -956,6 +1047,7 @@ onMounted(async () => {
             <p v-else class="text-muted small mb-0">Aucune évaluation enregistrée pour ce département.</p>
           </div>
         </div>
+      </div>
       </div>
 
       </template>

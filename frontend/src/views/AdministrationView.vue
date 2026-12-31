@@ -23,6 +23,7 @@ import {
   type LinkedStudentAccount,
   type ManagedAnnouncement,
   type Resource,
+  type StudentRecord,
   type StudentAccountOption,
   type TeacherAccountOptions,
 } from '../services/api'
@@ -104,7 +105,17 @@ const selectedHandoverTeacher = computed(() =>
   mandatesState.value.eligibleTeachers.find((t) => t.id === handoverForm.value.teacherId) ?? null,
 )
 const adminSection = ref<'all' | 'accounts' | 'records' | 'iam' | 'audit' | 'announcements' | 'notifications' | 'referentiel'>('accounts')
-const accountFocus = ref<'all' | 'students' | 'teachers' | 'mandates'>('all')
+const accountFocus = ref<'all' | 'students' | 'teachers' | 'mandates'>('students')
+const adminSectionTitle = computed(() => ({
+  all: 'Administration',
+  accounts: 'Comptes & passation',
+  records: 'Dossiers étudiants',
+  iam: 'Rôles & habilitations',
+  audit: 'Journal d’audit',
+  announcements: 'Annonces',
+  notifications: 'Notifications',
+  referentiel: 'Données de référence',
+})[adminSection.value])
 const iamRefreshKey = ref(0)
 watchFeedbackToast(error, 'error')
 watchFeedbackToast(studentRecordError, 'error')
@@ -331,6 +342,68 @@ async function loadStudentRecords() {
   studentRecords.value = Array.isArray(rows) ? rows : []
 }
 
+function downloadStudentProfile(student: StudentRecord) {
+  const printableWindow = window.open('', '_blank')
+  if (!printableWindow) {
+    studentRecordError.value = 'Autorisez les fenêtres contextuelles pour ouvrir la fiche à enregistrer en PDF.'
+    return
+  }
+
+  const escapeHtml = (value: unknown) => String(value ?? 'Non renseigné')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+  const dateLabel = (value: string | null) => {
+    if (!value) return 'Non renseignée'
+    const date = new Date(value.length === 10 ? `${value}T12:00:00` : value)
+    return Number.isNaN(date.getTime()) ? 'Non renseignée' : date.toLocaleDateString('fr-FR')
+  }
+  const field = (label: string, value: unknown) =>
+    `<div class="field"><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`
+  const initials = `${student.prenoms.trim().charAt(0)}${student.nom.trim().charAt(0)}`.toLocaleUpperCase('fr')
+  const classLabel = student.class_label
+    ? `${student.class_label}${student.class_level ? ` · Niveau ${student.class_level}` : ''}`
+    : null
+  const programmeLabel = student.programme_code
+    ? `${student.programme_code}${student.programme_version ? ` · Version ${student.programme_version}` : ''}`
+    : null
+  const accountStatus = student.account_id
+    ? `${student.account_login ?? 'Compte étudiant'} · ${student.account_statut ?? 'Statut inconnu'}`
+    : 'Aucun compte associé'
+  const title = `Fiche-etudiant-${student.matricule}`
+
+  printableWindow.document.open()
+  printableWindow.document.write(`<!doctype html>
+    <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>${escapeHtml(title)}</title>
+    <style>
+      @page{size:A4;margin:18mm}*{box-sizing:border-box}body{margin:0;color:#1d2e42;font:13px/1.5 Arial,Helvetica,sans-serif}
+      .masthead{display:flex;align-items:center;justify-content:space-between;padding-bottom:17px;border-bottom:3px solid #c99a2e}
+      .brand{font-size:20px;font-weight:700;letter-spacing:.04em;color:#123452}.brand small{display:block;margin-top:3px;color:#64758a;font-size:10px;font-weight:400;letter-spacing:0}
+      .doc-label{text-align:right;color:#6a7888;font-size:10px;text-transform:uppercase;letter-spacing:.09em}
+      .profile{display:flex;align-items:center;gap:20px;padding:26px 0 22px}.avatar{display:grid;flex:0 0 76px;width:76px;height:76px;place-items:center;border-radius:50%;background:#e8eef4;color:#294f73;font-size:25px;font-weight:700}
+      h1{margin:0;color:#172d46;font-size:21px}.matricule{margin:5px 0 0;color:#66768a;font-size:12px}.account{margin:8px 0 0;color:#52657a;font-size:11px}
+      .section{margin-top:14px;padding:0 0 14px;border-bottom:1px solid #ccd6e0}.section h2{margin:0 0 10px;color:#315a7c;font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+      dl{display:grid;grid-template-columns:1fr 1fr;gap:10px 24px;margin:0}.field dt{color:#718095;font-size:10px}.field dd{margin:2px 0 0;color:#20364d;font-weight:600;overflow-wrap:anywhere}
+      .notice{margin-top:20px;color:#788596;font-size:9px}.footer{margin-top:20px;color:#788596;font-size:9px;text-align:right}
+      @media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+    </style></head><body>
+      <header class="masthead"><div class="brand">ENI-ABT<small>Institut universitaire de formation</small></div><div class="doc-label">Fiche étudiant<br>Document administratif</div></header>
+      <section class="profile"><div class="avatar">${escapeHtml(initials || 'ET')}</div><div><h1>${escapeHtml(`${student.prenoms} ${student.nom}`.trim())}</h1><p class="matricule">Matricule : ${escapeHtml(student.matricule)}</p><p class="account">${escapeHtml(accountStatus)}</p></div></section>
+      <section class="section"><h2>Informations personnelles</h2><dl>${field('Prénoms', student.prenoms)}${field('Nom', student.nom)}${field('Date de naissance', dateLabel(student.date_naissance))}${field('Matricule', student.matricule)}</dl></section>
+      <section class="section"><h2>Informations académiques</h2><dl>${field('Établissement', 'ENI-ABT')}${field('Département', student.department ? `${student.department}${student.department_code ? ` (${student.department_code})` : ''}` : null)}${field('Filière', student.filiere)}${field('Programme', programmeLabel)}${field('Classe / niveau', classLabel)}${field('Année académique', student.academic_year)}${field('N° d’inscription', student.numero_inscription)}${field('Statut de l’inscription', student.enrollment_status)}</dl></section>
+      <section class="section"><h2>Coordonnées</h2><dl>${field('Adresse e-mail', student.email)}${field('Téléphone', student.telephone)}</dl></section>
+      <section class="section"><h2>Compte et dates</h2><dl>${field('Statut du dossier', student.statut)}${field('Compte utilisateur', accountStatus)}${field('Dernière connexion', student.account_last_login ? new Date(student.account_last_login).toLocaleString('fr-FR') : null)}${field('Date d’inscription', dateLabel(student.date_inscription))}</dl></section>
+      <p class="notice">Fiche générée depuis les informations disponibles dans le système d’information de l’ENI-ABT.</p>
+      <p class="footer">Générée le ${escapeHtml(new Date().toLocaleDateString('fr-FR'))}</p>
+    </body></html>`)
+  printableWindow.document.close()
+  printableWindow.focus()
+  window.setTimeout(() => printableWindow.print(), 250)
+}
+
 async function checkStudentDuplicates() {
   const res = await administrationApi.findStudentDuplicates({
     matricule: studentRecordForm.value.matricule.trim() || undefined,
@@ -524,11 +597,7 @@ onMounted(async () => {
 
     <div v-if="authenticated" class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
       <div>
-        <h1 class="title-1 mb-1">Administration SI ENI-ABT</h1>
-        <p class="text-muted mb-0">Gestion centralisée des comptes, des mandats départementaux et des données de référence.</p>
-      </div>
-      <div class="d-flex align-items-center gap-2">
-        <RouterLink class="btn btn-outline-secondary btn-sm" to="/">← Espace départemental</RouterLink>
+        <h1 class="title-1 mb-0">{{ adminSectionTitle }}</h1>
       </div>
     </div>
 
@@ -591,7 +660,7 @@ onMounted(async () => {
       </div>
     </section>
 
-    <section v-if="authenticated" class="eni-kpi-grid" aria-label="Synthèse de la plateforme">
+    <section v-if="authenticated && adminSection === 'accounts'" class="eni-kpi-grid" aria-label="Synthèse des comptes">
       <article class="eni-kpi-card">
         <div class="eni-kpi-label">Comptes étudiants liés</div>
         <div class="eni-kpi-value">{{ linkedStudentAccounts.length }}</div>
@@ -614,17 +683,6 @@ onMounted(async () => {
       </article>
     </section>
 
-    <div v-if="authenticated" class="eni-section-tabs" role="tablist" aria-label="Filtrer les sections d’administration">
-      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'accounts' }" @click="adminSection = 'accounts'">Comptes &amp; Passation</button>
-      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'records' }" @click="adminSection = 'records'">Dossiers étudiants</button>
-      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'iam' }" @click="adminSection = 'iam'">Rôles &amp; habilitations</button>
-      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'audit' }" @click="adminSection = 'audit'">Journal d’audit</button>
-      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'announcements' }" @click="adminSection = 'announcements'">Annonces</button>
-      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'notifications' }" @click="adminSection = 'notifications'">Notifications</button>
-      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'referentiel' }" @click="adminSection = 'referentiel'">Données de référence ({{ resources.length }})</button>
-      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'all' }" @click="adminSection = 'all'">Vue complète</button>
-    </div>
-
     <p v-if="authenticated && error" class="alert alert-danger py-2">{{ error }}</p>
 
     <div v-if="authenticated" class="row g-3">
@@ -643,7 +701,7 @@ onMounted(async () => {
       <div v-show="adminSection === 'all' || adminSection === 'announcements'" class="col-12">
         <form class="sky-panel" @submit.prevent="createAnnouncement">
           <h2 class="h5">Annonces institutionnelles</h2>
-          <p class="small text-muted">Une annonce reste un brouillon jusqu’à sa publication. Une publication immédiate crée une notification dans le portail des étudiants actifs.</p>
+          <p class="small text-muted">Les annonces sont créées en brouillon. La publication notifie les étudiants actifs.</p>
           <p v-if="announcementMessage" class="alert alert-info py-2" role="status">{{ announcementMessage }}</p>
           <div class="row g-2 align-items-end">
             <label class="col-md-4">Titre
@@ -676,14 +734,18 @@ onMounted(async () => {
         </form>
       </div>
       <div v-show="adminSection === 'all' || adminSection === 'records'" class="col-12">
-        <section class="sky-panel">
-          <h2 class="h5">Dossiers étudiants (Recherche &amp; Création anti-doublon)</h2>
-          <p class="small text-muted">
-            Enregistrez un dossier étudiant après inscription physique sans créer automatiquement de compte utilisateur. Vérifiez les doublons avant création.
-          </p>
+        <section class="sky-panel admin-records-panel">
+          <div class="admin-records-heading">
+            <div>
+              <p class="admin-section-kicker">SCOLARITÉ</p>
+              <h2 class="h5 mb-1">Dossiers étudiants</h2>
+              <p class="small text-muted mb-0">Créer un dossier, vérifier les doublons et retrouver un étudiant.</p>
+            </div>
+            <span class="admin-record-count">{{ studentRecords.length }} résultat{{ studentRecords.length === 1 ? '' : 's' }}</span>
+          </div>
           <p v-if="studentRecordMessage" class="alert alert-success py-2 small" role="status">{{ studentRecordMessage }}</p>
           <p v-if="studentRecordError" class="alert alert-danger py-2 small" role="alert">{{ studentRecordError }}</p>
-          <form class="row g-2 align-items-end mb-3" @submit.prevent="createStudentRecord">
+          <form class="admin-record-form row g-2 align-items-end mb-3" @submit.prevent="createStudentRecord">
             <div class="col-md-2">
               <label class="form-label small" for="std-rec-nom">Nom *</label>
               <input id="std-rec-nom" v-model="studentRecordForm.nom" class="form-control form-control-sm" minlength="2" maxlength="100" required @blur="checkStudentDuplicates" />
@@ -718,51 +780,69 @@ onMounted(async () => {
               </li>
             </ul>
           </div>
-          <div class="d-flex gap-2 mb-2">
+          <div class="admin-record-toolbar">
             <input
               v-model="studentRecordSearch"
               class="form-control form-control-sm"
-              style="max-width: 320px"
+              style="max-width: 420px"
               placeholder="Rechercher un dossier (matricule, nom, courriel)…"
+              aria-label="Rechercher un dossier étudiant"
               @keyup.enter="loadStudentRecords"
             />
-            <button type="button" class="btn btn-outline-secondary btn-sm" @click="loadStudentRecords">Rechercher</button>
+            <button type="button" class="btn btn-outline-primary btn-sm" @click="loadStudentRecords">
+              <i class="fas fa-search me-1" aria-hidden="true" />Rechercher
+            </button>
           </div>
-          <div v-if="studentRecords.length" class="table-responsive" style="max-height: 220px">
-            <table class="table table-sm small mb-0">
-              <thead><tr><th>Matricule</th><th>Nom &amp; Prénoms</th><th>Courriel</th><th>Compte utilisateur</th></tr></thead>
+          <div v-if="studentRecords.length" class="table-responsive">
+            <table class="sky-table table table-sm align-middle mb-0">
+              <thead><tr><th>Matricule</th><th>Nom &amp; Prénoms</th><th>Courriel</th><th>Compte utilisateur</th><th>Fiche</th></tr></thead>
               <tbody>
                 <tr v-for="rec in studentRecords" :key="rec.id">
                   <td>{{ rec.matricule }}</td>
                   <td>{{ rec.nom }} {{ rec.prenoms }}</td>
                   <td>{{ rec.email ?? '—' }}</td>
                   <td>{{ rec.account_login ? `${rec.account_login} (${rec.account_statut})` : 'Aucun compte' }}</td>
+                  <td>
+                    <button
+                      class="btn btn-sm btn-outline-primary text-nowrap"
+                      type="button"
+                      :aria-label="`Télécharger la fiche PDF de ${rec.prenoms} ${rec.nom}`"
+                      @click="downloadStudentProfile(rec)"
+                    >
+                      <i class="fas fa-download me-1" aria-hidden="true" />Télécharger PDF
+                    </button>
+                  </td>
                 </tr>
               </tbody>
             </table>
+          </div>
+          <div v-else class="admin-record-empty">
+            <i class="fas fa-user-graduate" aria-hidden="true" />
+            <strong>Aucun dossier à afficher</strong>
+            <span>Utilisez la recherche pour consulter les dossiers existants.</span>
           </div>
         </section>
       </div>
       <div v-if="adminSection === 'accounts'" class="col-12">
         <div class="eni-subfilter-pills" role="group" aria-label="Filtrer les formulaires de comptes">
-          <button type="button" class="eni-subfilter-pill" :class="{ 'is-active': accountFocus === 'all' }" @click="accountFocus = 'all'">
-            Tous les formulaires
+          <button type="button" class="eni-subfilter-pill" :class="{ 'is-active': accountFocus === 'students' }" :aria-pressed="accountFocus === 'students'" @click="accountFocus = 'students'">
+            Étudiants
           </button>
-          <button type="button" class="eni-subfilter-pill" :class="{ 'is-active': accountFocus === 'students' }" @click="accountFocus = 'students'">
-            Comptes étudiants
+          <button type="button" class="eni-subfilter-pill" :class="{ 'is-active': accountFocus === 'teachers' }" :aria-pressed="accountFocus === 'teachers'" @click="accountFocus = 'teachers'">
+            Enseignants
           </button>
-          <button type="button" class="eni-subfilter-pill" :class="{ 'is-active': accountFocus === 'teachers' }" @click="accountFocus = 'teachers'">
-            Comptes enseignants
+          <button type="button" class="eni-subfilter-pill" :class="{ 'is-active': accountFocus === 'mandates' }" :aria-pressed="accountFocus === 'mandates'" @click="accountFocus = 'mandates'">
+            Chefs de département
           </button>
-          <button type="button" class="eni-subfilter-pill" :class="{ 'is-active': accountFocus === 'mandates' }" @click="accountFocus = 'mandates'">
-            Chefs de département &amp; passation
+          <button type="button" class="eni-subfilter-pill" :class="{ 'is-active': accountFocus === 'all' }" :aria-pressed="accountFocus === 'all'" @click="accountFocus = 'all'">
+            Tout afficher
           </button>
         </div>
       </div>
       <div v-show="adminSection === 'all' || (adminSection === 'accounts' && (accountFocus === 'all' || accountFocus === 'students'))" class="col-12">
         <form class="sky-panel" @submit.prevent="createStudentAccount">
           <h2 class="h5">Créer un compte étudiant</h2>
-          <p class="small text-muted">Le compte est lié à un dossier étudiant et reçoit uniquement le rôle Étudiant. Choisissez un mot de passe initial d’au moins 12 caractères.</p>
+          <p class="small text-muted">Compte lié au dossier choisi, avec le rôle Étudiant. Mot de passe initial : 12 caractères minimum.</p>
           <p v-if="!studentCandidates.length" class="alert alert-light py-2 mb-0" role="status">Aucun dossier étudiant actif sans compte n’est disponible.</p>
           <p v-if="accountMessage" class="alert alert-info py-2" role="status">{{ accountMessage }}</p>
           <div v-if="studentCandidates.length" class="row g-2 align-items-end">
@@ -796,7 +876,7 @@ onMounted(async () => {
       <div v-show="adminSection === 'all' || (adminSection === 'accounts' && (accountFocus === 'all' || accountFocus === 'students'))" class="col-12">
         <form id="student-password-reset-form" class="sky-panel" @submit.prevent="resetStudentPassword">
           <h2 class="h5">Réinitialiser le mot de passe étudiant</h2>
-          <p class="small text-muted">Cette opération remplace le mot de passe d’un compte étudiant actif. Le nouveau mot de passe n’est jamais affiché après enregistrement.</p>
+          <p class="small text-muted">Réinitialise le mot de passe d’un compte étudiant actif. Minimum : 12 caractères.</p>
           <p v-if="!linkedStudentAccounts.length" class="alert alert-light py-2" role="status">Aucun compte étudiant actif n’est disponible.</p>
           <p v-if="passwordResetMessage" class="alert alert-info py-2" role="status">{{ passwordResetMessage }}</p>
           <div class="row g-2 align-items-end">
@@ -823,7 +903,7 @@ onMounted(async () => {
         <section class="sky-panel">
           <h2 class="h5">Passation de mandat — Chef de département</h2>
           <p class="small text-muted">
-            Un seul titulaire actif par département à un instant donné. La passation clôt le mandat actif précédent tout en conservant son historique et réutilise le compte enseignant existant.
+            La passation clôt le mandat précédent et conserve son historique.
           </p>
           <p v-if="handoverMessage" class="alert alert-success py-2 small" role="status">{{ handoverMessage }}</p>
           <p v-if="handoverError" class="alert alert-danger py-2 small" role="alert">{{ handoverError }}</p>
@@ -891,7 +971,7 @@ onMounted(async () => {
       <div v-show="adminSection === 'all' || (adminSection === 'accounts' && (accountFocus === 'all' || accountFocus === 'teachers'))" class="col-12">
         <form class="sky-panel" @submit.prevent="createTeacherAccount">
           <h2 class="h5">Créer un compte enseignant</h2>
-          <p class="small text-muted">Chaque compte est lié à une fiche enseignant et reçoit uniquement l’accès enseignant. Un chef de département conserve un seul compte avec ses deux rôles.</p>
+          <p class="small text-muted">Le compte est lié à une fiche enseignant. Un chef de département conserve un compte avec ses deux rôles.</p>
           <p v-if="!teacherAccountOptions.teachers.length" class="alert alert-light py-2" role="status">Aucun enseignant actif sans compte n’est disponible.</p>
           <p v-if="teacherAccountMessage" class="alert alert-info py-2" role="status">{{ teacherAccountMessage }}</p>
           <div class="row g-2 align-items-end">
@@ -928,7 +1008,7 @@ onMounted(async () => {
       <div v-show="adminSection === 'all' || (adminSection === 'accounts' && (accountFocus === 'all' || accountFocus === 'mandates'))" class="col-12">
         <form class="sky-panel" @submit.prevent="createDepartmentHeadAccount">
           <h2 class="h5">Créer un compte de chef de département</h2>
-          <p class="small text-muted">Le compte est lié à un enseignant et à une nomination datée; son accès est limité au département choisi. Le mot de passe est enregistré de manière sécurisée et chiffrée.</p>
+          <p class="small text-muted">Le compte est lié à un enseignant et à une nomination datée. Son accès est limité au département choisi.</p>
           <p v-if="!departmentHeadOptions.teachers.length" class="alert alert-light py-2" role="status">Aucun enseignant actif sans compte n’est disponible.</p>
           <p v-if="!departmentHeadOptions.departments.length" class="alert alert-light py-2" role="status">Aucun département actif n’est disponible.</p>
           <p v-if="departmentHeadMessage" class="alert alert-info py-2" role="status">{{ departmentHeadMessage }}</p>

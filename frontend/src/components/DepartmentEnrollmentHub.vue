@@ -32,6 +32,7 @@ const pageSize = 15
 
 const groupForm = reactive({ classId: '', code: '', label: '' })
 const showGroupForm = ref(false)
+const showAdvancedFilters = ref(false)
 
 type StudentDetailData = Awaited<ReturnType<typeof departmentApi.enrollmentStudentDetail>>
 const detailTarget = ref<DepartmentEnrollment | null>(null)
@@ -303,37 +304,30 @@ onUnmounted(() => {
   <section class="enrollment-workspace">
     <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
       <div>
-        <h2 class="h4 mb-1">Scolarité &amp; inscriptions du département</h2>
-        <p class="small text-muted mb-0">
-          Consultation en lecture seule des inscriptions annuelles et des inscriptions pédagogiques aux UE/EC dans votre périmètre.
-        </p>
+        <h1 class="title-1 mb-0">Inscriptions</h1>
       </div>
-      <div class="d-flex flex-wrap gap-2">
+      <div class="d-flex flex-wrap align-items-center gap-2">
         <button
           class="btn btn-outline-primary btn-sm"
           type="button"
           :disabled="!filteredEnrollments.length"
+          title="Exporter les inscriptions au format CSV"
           @click="exportFilteredCsv"
         >
-          <i class="fas fa-file-csv me-1" aria-hidden="true" />Exporter CSV
+          <i class="fas fa-file-csv me-1" aria-hidden="true" />CSV
         </button>
         <button
-          class="btn btn-outline-secondary btn-sm"
+          class="btn btn-primary btn-sm"
           type="button"
           @click="showGroupForm = !showGroupForm"
         >
           <i class="fas fa-users me-1" aria-hidden="true" />
-          {{ showGroupForm ? 'Masquer groupe' : 'Nouveau groupe pédagogique' }}
+          {{ showGroupForm ? 'Fermer' : 'Nouveau groupe' }}
         </button>
-        <button class="btn btn-outline-secondary btn-sm" type="button" :disabled="loading || saving" @click="load">
-          <i class="fas fa-sync-alt me-1" aria-hidden="true" />Actualiser
+        <button class="btn btn-light btn-sm" type="button" :disabled="loading || saving" aria-label="Actualiser les inscriptions" title="Actualiser" @click="load">
+          <i class="fas fa-sync-alt" aria-hidden="true" />
         </button>
       </div>
-    </div>
-
-    <div class="alert alert-info py-2 small" role="note">
-      <strong>Périmètre :</strong> l’inscription administrative (création de dossier, validation administrative, paiement) relève des services administratifs compétents.
-      Cette vue permet le suivi des inscriptions existantes et la consultation des inscriptions pédagogiques aux UE/EC.
     </div>
 
     <p v-if="error" class="alert alert-danger py-2" role="alert">{{ error }}</p>
@@ -366,7 +360,7 @@ onUnmounted(() => {
 
     <section class="sky-panel mb-3" aria-label="Filtres de scolarité">
       <div class="row g-2 align-items-end">
-        <div class="col-md-3">
+        <div class="col-lg-5 col-md-6">
           <label class="form-label small" for="scolarite-search">Recherche</label>
           <input
             id="scolarite-search"
@@ -375,35 +369,35 @@ onUnmounted(() => {
             placeholder="Matricule, nom, référence…"
           />
         </div>
-        <div class="col-md-2">
+        <div class="col-lg-2 col-md-3">
           <label class="form-label small" for="scolarite-year">Année</label>
           <select id="scolarite-year" v-model="filters.academicYear" class="form-select form-select-sm">
             <option value="">Toutes</option>
             <option v-for="year in academicYearOptions" :key="year" :value="year">{{ year }}</option>
           </select>
         </div>
-        <div class="col-md-2">
+        <div class="col-lg-3 col-md-3">
           <label class="form-label small" for="scolarite-program">Programme</label>
           <select id="scolarite-program" v-model="filters.programCode" class="form-select form-select-sm">
             <option value="">Tous</option>
             <option v-for="code in programOptions" :key="code" :value="code">{{ code }}</option>
           </select>
         </div>
-        <div class="col-md-2">
+        <div v-if="showAdvancedFilters" class="col-lg-2 col-md-3">
           <label class="form-label small" for="scolarite-promotion">Promotion</label>
           <select id="scolarite-promotion" v-model="filters.promotionId" class="form-select form-select-sm">
             <option value="">Toutes</option>
             <option v-for="promo in promotionOptions" :key="promo.id" :value="promo.id">{{ promo.label }}</option>
           </select>
         </div>
-        <div class="col-md-1">
+        <div v-if="showAdvancedFilters" class="col-lg-2 col-md-3">
           <label class="form-label small" for="scolarite-class">Classe</label>
           <select id="scolarite-class" v-model="filters.classCode" class="form-select form-select-sm">
             <option value="">Toutes</option>
             <option v-for="code in classOptions" :key="code" :value="code">{{ code }}</option>
           </select>
         </div>
-        <div class="col-md-1">
+        <div v-if="showAdvancedFilters" class="col-lg-2 col-md-3">
           <label class="form-label small" for="scolarite-group">Groupe</label>
           <select id="scolarite-group" v-model="filters.groupFilter" class="form-select form-select-sm">
             <option value="">Tous</option>
@@ -411,13 +405,19 @@ onUnmounted(() => {
             <option v-for="code in groupOptions" :key="code" :value="code">{{ code }}</option>
           </select>
         </div>
-        <div class="col-md-1">
+        <div class="col-lg-2 col-md-3">
           <label class="form-label small" for="scolarite-status">Statut</label>
           <select id="scolarite-status" v-model="filters.status" class="form-select form-select-sm">
             <option value="">Tous</option>
             <option v-for="st in statusOptions" :key="st" :value="st">{{ st }}</option>
           </select>
         </div>
+      </div>
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-2">
+        <button class="btn btn-link btn-sm p-0" type="button" :aria-expanded="showAdvancedFilters" @click="showAdvancedFilters = !showAdvancedFilters">
+          <i class="fas" :class="showAdvancedFilters ? 'fa-chevron-up' : 'fa-sliders-h'" aria-hidden="true" />
+          {{ showAdvancedFilters ? 'Masquer les filtres avancés' : 'Plus de filtres' }}
+        </button>
       </div>
       <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-2 small text-muted">
         <span>
