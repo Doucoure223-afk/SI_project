@@ -33,9 +33,31 @@ public class StudentRecordAdminController {
     String pattern = q == null || q.isBlank() ? "%" : "%" + q.trim().toLowerCase() + "%";
     return jdbc.queryForList("""
         select e.id, e.matricule, e.nom, e.prenoms, e.date_naissance, e.email, e.telephone, e.statut,
-               u.id as account_id, u.login as account_login, u.statut as account_statut
+               u.id as account_id, u.login as account_login, u.statut as account_statut,
+               u.derniere_connexion as account_last_login,
+               enrollment.numero_inscription, enrollment.date_inscription, enrollment.enrollment_status,
+               enrollment.academic_year, enrollment.department_code, enrollment.department,
+               enrollment.filiere, enrollment.programme_code, enrollment.programme_version,
+               enrollment.class_label, enrollment.class_level
         from etudiant e
         left join utilisateur u on u.etudiant_id = e.id
+        left join lateral (
+          select ip.numero_inscription, ip.date_inscription, ip.statut as enrollment_status,
+                 ay.libelle as academic_year, d.code as department_code, d.libelle as department,
+                 f.libelle as filiere, pp.code as programme_code, pp.version as programme_version,
+                 c.libelle as class_label, c.niveau as class_level
+          from inscription_pedagogique ip
+          join promotion pr on pr.id = ip.promotion_id
+          join annee_academique ay on ay.id = pr.annee_id
+          join classe c on c.id = pr.classe_id
+          join programme_pedagogique pp on pp.id = ip.programme_id
+          join filiere f on f.id = pp.filiere_id
+          join departement d on d.id = f.departement_id
+          where ip.etudiant_id = e.id
+          order by case when ip.statut = 'VALIDEE' then 0 else 1 end,
+                   ay.date_debut desc, ip.date_inscription desc
+          limit 1
+        ) enrollment on true
         where lower(e.matricule) like ?
            or lower(e.nom) like ?
            or lower(e.prenoms) like ?

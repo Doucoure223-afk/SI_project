@@ -30,16 +30,12 @@ const adminLogin = computed(() => restorePortalCredentials() ?? 'AD')
       </ol>
     </nav>
 
-    <PageHeader title="Imports historiques" subtitle="Espace préparatoire réservé au lot CSV/XLSX">
-      <template #actions>
-        <RouterLink class="btn btn-outline-secondary btn-sm" to="/administration">← Administration</RouterLink>
-      </template>
-    </PageHeader>
+    <PageHeader title="Imports historiques" />
 
     <StateNotice
       kind="empty"
-      title="Menu préparatoire"
-      message="L’écran d’import est réservé à une prochaine étape de développement. Aucune donnée n’est prévisualisée ou importée depuis cette page."
+      title="Import indisponible"
+      message="L’import de fichiers CSV ou XLSX n’est pas encore activé."
     />
   </SkyLearnLayout>
 </template>

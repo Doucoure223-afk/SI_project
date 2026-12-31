@@ -74,6 +74,7 @@ const studentModules = [
   { key: 'timetable', label: 'Emploi du temps', icon: 'fas fa-calendar-alt' },
   { key: 'notifications', label: 'Notifications', icon: 'fas fa-bell' },
 ] as const
+const activeModuleLabel = computed(() => studentModules.find((item) => item.key === activeModule.value)?.label ?? 'Espace étudiant')
 const requestTypes = ref<StudentRequestReference[]>([])
 const departments = ref<StudentRequestReference[]>([])
 const academicYears = ref<StudentRequestReference[]>([])
@@ -472,6 +473,7 @@ function statusLabel(status: string) {
     role-label="Espace étudiant"
     :user-label="connected ? login : 'ET'"
     :user-subtitle="connected ? 'Compte étudiant' : 'Connexion requise'"
+    :show-search="connected && activeModule === 'requests'"
     v-model:search-model="searchQuery"
     search-placeholder="Rechercher une demande…"
   >
@@ -550,26 +552,8 @@ function statusLabel(status: string) {
     <PageHeader
       v-if="connected"
       class="no-print"
-      title="Espace étudiant"
-      subtitle="Demandes, emploi du temps confirmé et résultats publiés (non officiels en ligne)"
+      :title="activeModuleLabel"
     />
-
-    <div v-if="connected" class="eni-section-tabs" role="tablist" aria-label="Modules de l’espace étudiant">
-      <button
-        v-for="item in studentModules"
-        :key="item.key"
-        type="button"
-        class="eni-section-tab"
-        :class="{ 'is-active': activeModule === item.key }"
-        @click="openStudentModule(item.key)"
-      >
-        {{ item.label }}
-        <span
-          v-if="item.key === 'notifications' && notifications.some((notice) => notice.statut !== 'LUE')"
-          class="ms-1"
-        >({{ notifications.filter((notice) => notice.statut !== 'LUE').length }})</span>
-      </button>
-    </div>
 
     <p v-if="error" class="alert alert-danger py-2" role="alert">{{ error }}</p>
     <p v-if="message" class="alert alert-success py-2" role="status">{{ message }}</p>
@@ -972,7 +956,7 @@ function statusLabel(status: string) {
 
         <section v-else-if="activeModule === 'notifications'" class="sky-panel">
           <div class="mb-4">
-            <h2 class="h5 mb-2">Notifications portail (actions, filtres et archives)</h2>
+            <h2 class="h5 mb-2">Centre de notifications</h2>
             <NotificationCenterPanel />
           </div>
           <hr class="my-3" />

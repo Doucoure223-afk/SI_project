@@ -49,6 +49,36 @@ function mockDepartmentApi() {
     if (url.endsWith(`/departements/${departmentId}/programmes`)) return response([baseProgramme])
     if (url.endsWith(`/departements/${departmentId}/references`)) return response(references)
     if (url.endsWith(`/departements/${departmentId}/affectations`)) return response([])
+    if (url.includes(`/departements/${departmentId}/pilotage/effectifs`)) {
+      return response({
+        totalActifs: 24,
+        dossiersIncomplets: 2,
+        statutFiltre: 'TOUS',
+        parFiliere: [{ id: 'field-1', code: 'INF', label: 'Informatique', total: 24 }],
+        parClasse: [{ id: 'class-1', code: 'L2', label: 'Licence 2', niveau: 2, total: 24 }],
+        parGroupe: [],
+        evolutionAnnuelle: [
+          { id: 'year-2024', annee: '2024', total: 18 },
+          { id: 'year-2025', annee: '2025', total: 21 },
+          { id: 'year-2026', annee: '2026', total: 24 },
+        ],
+      })
+    }
+    if (url.includes(`/departements/${departmentId}/pilotage/etudiants`)) {
+      return response({ items: [], total: 0, page: 0, size: 10 })
+    }
+    if (url.includes(`/departements/${departmentId}/pilotage/progression-notes`)) {
+      return response({
+        items: [{
+          evaluation_id: 'evaluation-1', evaluation_libelle: 'Contrôle continu', date_evaluation: '2026-12-10',
+          code_ec: 'EC-INFO', ec_intitule: 'Programmation', programme_code: 'LIC-INFO', enseignant: 'M. Diallo',
+          statut_soumission: 'EN_COURS', attendus: 24, recus: 18, absences_justifiees: 1,
+        }],
+        total: 1,
+        page: 0,
+        size: 10,
+      })
+    }
     return response({ message: 'Not found' }, 404)
   })
 }
@@ -127,6 +157,27 @@ describe('DepartmentView', () => {
     expect(wrapper.text()).toContain('LIC-INFO')
     await wrapper.get('input.programme-search').setValue('Mécanique')
     expect(wrapper.text()).toContain('Aucun programme trouvé')
+  })
+
+  it('shows the reference dashboard layout with KPIs, programme scope, and student pilotage', async () => {
+    mockDepartmentApi()
+    const wrapper = mountView()
+    await flushPromises()
+    await signIn(wrapper)
+
+    expect(wrapper.find('.department-kpi-grid').exists()).toBe(true)
+    expect(wrapper.findAll('.department-kpi-card')).toHaveLength(8)
+    expect(wrapper.find('.department-dashboard-content').exists()).toBe(true)
+    expect(wrapper.find('.department-chart-grid').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Évolution des inscriptions')
+    expect(wrapper.text()).toContain('Inscriptions par classe')
+    expect(wrapper.text()).toContain('Démographie du département')
+    expect(wrapper.find('.line-chart').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Étudiants')
+    expect(wrapper.text()).toContain('Programmes du département')
+    expect(wrapper.text()).toContain('Votre périmètre')
+    expect(wrapper.text()).toContain('Pilotage des effectifs et étudiants')
+    expect(wrapper.text()).toContain('Toutes filières')
   })
 
   it('shows teacher assignments separately from the dashboard', async () => {

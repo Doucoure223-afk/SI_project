@@ -123,6 +123,7 @@ class EniabtSiApiApplicationTests {
 				.andReturn().getResponse().getContentAsString();
 		UUID enrollmentId = UUID.fromString(objectMapper.readTree(created).get("enrollmentId").asText());
 		UUID studentId = UUID.fromString(objectMapper.readTree(created).get("studentId").asText());
+		String studentMatricule = objectMapper.readTree(created).get("matricule").asText();
 		org.junit.jupiter.api.Assertions.assertEquals(0,
 				jdbc.queryForObject("select count(*) from inscription_ec where inscription_id = ?",
 						Integer.class, enrollmentId));
@@ -132,6 +133,13 @@ class EniabtSiApiApplicationTests {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("VALIDEE"))
 				.andExpect(jsonPath("$.coursesEnrolled").value(1));
+		mockMvc.perform(get("/api/admin/students").queryParam("q", studentMatricule)
+				.with(httpBasic("admin", "change-me")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].id").value(studentId.toString()))
+				.andExpect(jsonPath("$[0].numero_inscription").value(org.hamcrest.Matchers.notNullValue()))
+				.andExpect(jsonPath("$[0].academic_year").value(org.hamcrest.Matchers.notNullValue()))
+				.andExpect(jsonPath("$[0].programme_code").value(org.hamcrest.Matchers.notNullValue()));
 		org.junit.jupiter.api.Assertions.assertEquals(1,
 				jdbc.queryForObject("select count(*) from inscription_ec where inscription_id = ?",
 						Integer.class, enrollmentId));
