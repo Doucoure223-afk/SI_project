@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { askConfirmation, askInput, watchFeedbackToast } from '../utils/feedback'
+import NotificationCenterPanel from './NotificationCenterPanel.vue'
 import StatusBadge from './ui/StatusBadge.vue'
 import {
   departmentWorkflowApi,
@@ -46,6 +47,7 @@ type ModuleKey =
   | 'requests'
   | 'reports'
   | 'archives'
+  | 'notifications'
 
 const props = defineProps<{ departmentId: string; activeModule: ModuleKey | null }>()
 const emit = defineEmits<{
@@ -66,6 +68,7 @@ const modules: { key: ModuleKey; title: string }[] = [
   { key: 'requests', title: 'Demandes départementales' },
   { key: 'reports', title: 'Rapports' },
   { key: 'archives', title: 'Archives' },
+  { key: 'notifications', title: 'Notifications' },
 ]
 
 const activeModule = computed({
@@ -2307,9 +2310,6 @@ watch(selectedSemesterId, loadCurriculum)
             Bilan analytique généré le {{ report ? formatDateTime(report.generatedAt) : '—' }} · {{ report?.department.label ?? '' }}
           </p>
           <div class="d-flex flex-wrap gap-2">
-            <button class="btn btn-outline-secondary btn-sm" type="button" :disabled="loadingReport" @click="loadReport">
-              <i class="fas fa-sync-alt me-1" aria-hidden="true" />Actualiser
-            </button>
             <button class="btn btn-outline-primary btn-sm" type="button" :disabled="!report" @click="exportReportCsv">
               <i class="fas fa-file-csv me-1" aria-hidden="true" />Exporter CSV
             </button>
@@ -2640,6 +2640,10 @@ watch(selectedSemesterId, loadCurriculum)
             </tbody>
           </table>
         </div>
+      </template>
+
+      <template v-else-if="activeModule === 'notifications'">
+        <NotificationCenterPanel :hide-refresh="true" />
       </template>
     </section>
 

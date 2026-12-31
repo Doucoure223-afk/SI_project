@@ -1109,6 +1109,65 @@ export type DepartmentArchivesResponse = {
   countsByType: Record<ArchiveType, number>
 }
 
+export type PortalNotificationItem = {
+  id: string
+  canal: string
+  titre: string
+  message: string
+  objet_type: string | null
+  objet_id: string | null
+  type_code: string
+  type_label: string
+  statut: 'NON_LUE' | 'LUE'
+  date_creation: string
+  date_lecture: string | null
+  archive_le: string | null
+  masquee_le: string | null
+  archived: boolean
+  hidden: boolean
+}
+
+export type PortalNotificationsResponse = {
+  items: PortalNotificationItem[]
+  unreadCount: number
+  activeCount: number
+  archivedCount: number
+  types: { code: string; label: string }[]
+}
+
+export const notificationsApi = {
+  list: (params?: {
+    vue?: 'ACTIVES' | 'ARCHIVES' | 'TOUTES'
+    statut?: 'TOUS' | 'NON_LUE' | 'LUE'
+    type?: string
+    periode?: ArchivePeriod
+    dateDebut?: string
+    dateFin?: string
+    q?: string
+  }) => {
+    const query = new URLSearchParams()
+    if (params?.vue) query.set('vue', params.vue)
+    if (params?.statut) query.set('statut', params.statut)
+    if (params?.type) query.set('type', params.type)
+    if (params?.periode) query.set('periode', params.periode)
+    if (params?.dateDebut) query.set('dateDebut', params.dateDebut)
+    if (params?.dateFin) query.set('dateFin', params.dateFin)
+    if (params?.q?.trim()) query.set('q', params.q.trim())
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return request<PortalNotificationsResponse>(`/notifications${suffix}`)
+  },
+  markRead: (id: string) =>
+    request<{ id: string; status: string }>(`/notifications/${id}/lecture`, { method: 'PUT' }),
+  markAllRead: () =>
+    request<{ updated: number }>('/notifications/lecture-totale', { method: 'PUT' }),
+  archive: (id: string) =>
+    request<{ id: string; archived: boolean }>(`/notifications/${id}/archivage`, { method: 'PUT' }),
+  hide: (id: string) =>
+    request<{ id: string; hidden: boolean; archived: boolean }>(`/notifications/${id}/masquage`, { method: 'PUT' }),
+  restore: (id: string) =>
+    request<{ id: string; hidden: boolean; archived: boolean }>(`/notifications/${id}/restauration`, { method: 'PUT' }),
+}
+
 export type Resource = { name: string; label: string }
 export type Column = { name: string; type: string; nullable: boolean; default_value: string | null }
 export type StudentAccountOption = {

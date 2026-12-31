@@ -6,6 +6,7 @@ import StateNotice from '../components/ui/StateNotice.vue'
 import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
 import PortalMismatchBanner from '../components/ui/PortalMismatchBanner.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
+import NotificationCenterPanel from '../components/NotificationCenterPanel.vue'
 import eniLogo from '../assets/eni-abt-logo.png'
 import { formatDateFr, formatExchangeType, shortReference } from '../utils/formatters'
 import { askConfirmation, pushToast, watchFeedbackToast } from '../utils/feedback'
@@ -970,8 +971,13 @@ function statusLabel(status: string) {
         </section>
 
         <section v-else-if="activeModule === 'notifications'" class="sky-panel">
+          <div class="mb-4">
+            <h2 class="h5 mb-2">Notifications portail (actions, filtres et archives)</h2>
+            <NotificationCenterPanel />
+          </div>
+          <hr class="my-3" />
           <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-            <h2 class="h5 mb-0">Notifications du portail</h2>
+            <h2 class="h6 mb-0">Annonces et suivi des demandes</h2>
             <div class="d-flex flex-wrap gap-2">
               <div class="btn-group btn-group-sm" role="group" aria-label="Filtrer les notifications">
                 <button

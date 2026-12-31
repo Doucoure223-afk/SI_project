@@ -8,6 +8,7 @@ import StateNotice from '../components/ui/StateNotice.vue'
 import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
 import PortalMismatchBanner from '../components/ui/PortalMismatchBanner.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
+import NotificationCenterPanel from '../components/NotificationCenterPanel.vue'
 import { formatDateFr, formatDutyLabel, formatTimeShort } from '../utils/formatters'
 import { resolvePortalMismatch, type PortalMismatchInfo } from '../utils/portalAuth'
 import {
@@ -475,24 +476,6 @@ function formatDateTime(value: string) {
   return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
 }
 
-async function markTeacherNotificationRead(id: string) {
-  try {
-    await teacherPortalApi.markNotificationRead(id)
-    notifications.value = await teacherPortalApi.notifications()
-  } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'Mise à jour impossible.'
-  }
-}
-
-async function markAllTeacherNotificationsRead() {
-  try {
-    await teacherPortalApi.markAllNotificationsRead()
-    notifications.value = await teacherPortalApi.notifications()
-  } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'Mise à jour impossible.'
-  }
-}
-
 function disconnect() {
   clearApiCredentials()
   authenticated.value = false
@@ -937,37 +920,8 @@ function disconnect() {
       </section>
 
       <section v-if="view === 'notifications'" id="teacher-notifications" class="sky-panel">
-        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-          <h2 class="h5 mb-0">Notifications enseignant</h2>
-          <button
-            v-if="notifications.some((n) => n.statut !== 'LUE')"
-            type="button"
-            class="btn btn-sm btn-outline-primary"
-            @click="markAllTeacherNotificationsRead"
-          >
-            Tout marquer comme lu
-          </button>
-        </div>
-        <article
-          v-for="item in notifications"
-          :key="item.id"
-          class="d-flex justify-content-between align-items-start gap-3 py-3 border-bottom"
-        >
-          <div>
-            <strong>{{ item.titre }}</strong>
-            <p class="small mb-1">{{ item.message }}</p>
-            <div class="small text-muted">{{ formatDateTime(item.date_creation) }} · {{ item.statut === 'LUE' ? 'Lue' : 'Non lue' }}</div>
-          </div>
-          <button
-            v-if="item.statut !== 'LUE'"
-            type="button"
-            class="btn btn-sm btn-outline-primary flex-shrink-0"
-            @click="markTeacherNotificationRead(item.id)"
-          >
-            Marquer comme lue
-          </button>
-        </article>
-        <p v-if="!notifications.length" class="text-muted mb-0">Aucune notification pour le moment.</p>
+        <h2 class="h5 mb-3">Notifications enseignant</h2>
+        <NotificationCenterPanel />
       </section>
     </template>
   </SkyLearnLayout>
