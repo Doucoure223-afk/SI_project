@@ -6,6 +6,7 @@ import PortalSwitcher from '../components/ui/PortalSwitcher.vue'
 import PortalMismatchBanner from '../components/ui/PortalMismatchBanner.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 import IamAdminPanel from '../components/IamAdminPanel.vue'
+import NotificationCenterPanel from '../components/NotificationCenterPanel.vue'
 import { formatColumnLabel } from '../utils/formatters'
 import eniLogo from '../assets/eni-abt-logo.png'
 import { askConfirmation, watchFeedbackToast } from '../utils/feedback'
@@ -102,7 +103,7 @@ const handoverError = ref('')
 const selectedHandoverTeacher = computed(() =>
   mandatesState.value.eligibleTeachers.find((t) => t.id === handoverForm.value.teacherId) ?? null,
 )
-const adminSection = ref<'all' | 'accounts' | 'records' | 'iam' | 'audit' | 'announcements' | 'referentiel'>('accounts')
+const adminSection = ref<'all' | 'accounts' | 'records' | 'iam' | 'audit' | 'announcements' | 'notifications' | 'referentiel'>('accounts')
 const accountFocus = ref<'all' | 'students' | 'teachers' | 'mandates'>('all')
 const iamRefreshKey = ref(0)
 watchFeedbackToast(error, 'error')
@@ -503,6 +504,9 @@ onMounted(async () => {
       <li :class="{ active: adminSection === 'announcements' }">
         <a href="#admin-section" @click.prevent="adminSection = 'announcements'; closeSidebar()"><i class="fas fa-bullhorn" aria-hidden="true" />Annonces</a>
       </li>
+      <li :class="{ active: adminSection === 'notifications' }">
+        <a href="#admin-section" @click.prevent="adminSection = 'notifications'; closeSidebar()"><i class="fas fa-bell" aria-hidden="true" />Notifications</a>
+      </li>
       <li :class="{ active: adminSection === 'referentiel' }">
         <a href="#admin-section" @click.prevent="adminSection = 'referentiel'; closeSidebar()"><i class="fas fa-database" aria-hidden="true" />Données de référence ({{ resources.length }})</a>
       </li>
@@ -616,6 +620,7 @@ onMounted(async () => {
       <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'iam' }" @click="adminSection = 'iam'">Rôles &amp; habilitations</button>
       <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'audit' }" @click="adminSection = 'audit'">Journal d’audit</button>
       <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'announcements' }" @click="adminSection = 'announcements'">Annonces</button>
+      <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'notifications' }" @click="adminSection = 'notifications'">Notifications</button>
       <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'referentiel' }" @click="adminSection = 'referentiel'">Données de référence ({{ resources.length }})</button>
       <button type="button" class="eni-section-tab" :class="{ 'is-active': adminSection === 'all' }" @click="adminSection = 'all'">Vue complète</button>
     </div>
@@ -628,6 +633,12 @@ onMounted(async () => {
       </div>
       <div v-if="adminSection === 'audit'" class="col-12">
         <IamAdminPanel :departments="departmentHeadOptions.departments" :refresh-key="iamRefreshKey" mode="audit" />
+      </div>
+      <div v-if="adminSection === 'notifications'" class="col-12">
+        <section class="sky-panel">
+          <h2 class="h5 mb-3">Notifications de l’administrateur</h2>
+          <NotificationCenterPanel />
+        </section>
       </div>
       <div v-show="adminSection === 'all' || adminSection === 'announcements'" class="col-12">
         <form class="sky-panel" @submit.prevent="createAnnouncement">

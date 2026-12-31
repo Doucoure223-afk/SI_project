@@ -41,6 +41,7 @@ type DepartmentWorkflowModule =
   | 'requests'
   | 'reports'
   | 'archives'
+  | 'notifications'
 
 const route = useRoute()
 const router = useRouter()
@@ -57,6 +58,7 @@ const WORKFLOW_MODULES: readonly DepartmentWorkflowModule[] = [
   'requests',
   'reports',
   'archives',
+  'notifications',
 ]
 type DepartmentSection = 'dashboard' | 'assignments' | 'enrollment' | DepartmentWorkflowModule
 const campaignsMenuOpen = ref(false)
@@ -554,6 +556,11 @@ onMounted(async () => {
           <i class="fas fa-archive" />Archives
         </a>
       </li>
+      <li :class="{ active: activeSidebarItem === 'notifications' }">
+        <a href="#department-workflow-panel" @click.prevent="activeSidebarItem = 'notifications'; activeWorkflowModule = 'notifications'; closeSidebar()">
+          <i class="fas fa-bell" />Notifications
+        </a>
+      </li>
       <p class="others-label">Autres espaces</p>
       <li>
         <RouterLink to="/enseignant" @click="closeSidebar">
@@ -678,7 +685,13 @@ onMounted(async () => {
           <span v-else class="badge bg-light text-dark border px-3 py-2">
             {{ overview.department.label }} · {{ overview.department.code }}
           </span>
-          <button class="btn btn-light btn-sm" type="button" :disabled="loadingWorkspace" @click="refreshWorkspace">
+          <button
+            v-if="activeSidebarItem === 'dashboard' || activeSidebarItem === 'assignments'"
+            class="btn btn-light btn-sm"
+            type="button"
+            :disabled="loadingWorkspace"
+            @click="refreshWorkspace"
+          >
             <i class="fas fa-sync-alt" /> Actualiser
           </button>
         </div>

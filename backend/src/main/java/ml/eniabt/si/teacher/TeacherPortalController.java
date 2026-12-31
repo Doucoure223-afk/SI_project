@@ -454,6 +454,7 @@ public class TeacherPortalController {
         select id, titre, message, objet_type, objet_id, statut, date_creation, date_lecture
         from notification_portail
         where utilisateur_id = ? and canal = 'PORTAIL'
+          and masquee_le is null and archive_le is null
         order by date_creation desc
         limit 100
         """, actorId);
