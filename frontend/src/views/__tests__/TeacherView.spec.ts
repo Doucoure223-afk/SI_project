@@ -46,7 +46,7 @@ describe('TeacherView', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    expect(wrapper.text()).toContain('Bonjour Moussa Diallo')
+    expect(wrapper.text()).toContain('Moussa Diallo')
     expect(wrapper.text()).toContain('Aucune affectation active.')
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringMatching('/enseignants/me/profil'),
@@ -124,7 +124,7 @@ describe('TeacherView', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    await wrapper.findAll('a').find((a) => a.text().includes('Saisie & import de notes'))!.trigger('click')
+    await wrapper.findAll('a').find((a) => a.text().includes('Saisie des notes'))!.trigger('click')
     await flushPromises()
     await wrapper.get('#teacher-evaluation').setValue('eval-1')
     await wrapper.get('#teacher-evaluation').trigger('change')

@@ -165,11 +165,6 @@ const annualEnrollmentPath = computed(() => {
 })
 const gradeChartItems = computed(() => pilotageProgression.value?.items ?? [])
 const maxGradeChartValue = computed(() => Math.max(1, ...gradeChartItems.value.map((item) => item.attendus)))
-const gradeProgressSummary = computed(() => {
-  const expected = gradeChartItems.value.reduce((total, item) => total + item.attendus, 0)
-  const received = gradeChartItems.value.reduce((total, item) => total + item.recus, 0)
-  return { expected, received, percent: expected ? Math.round((received / expected) * 100) : 0 }
-})
 const donutPalette = ['#ff5991', '#ffb900', '#32a5eb', '#a94aff', '#49c1c3']
 function distributionDonut(items: { label: string; total: number }[]) {
   const total = items.reduce((sum, item) => sum + item.total, 0)

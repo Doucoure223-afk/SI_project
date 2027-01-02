@@ -314,7 +314,7 @@ onUnmounted(() => {
           title="Exporter les inscriptions au format CSV"
           @click="exportFilteredCsv"
         >
-          <i class="fas fa-file-csv me-1" aria-hidden="true" />CSV
+          <i class="fas fa-file-csv me-1" aria-hidden="true" />Exporter CSV
         </button>
         <button
           class="btn btn-primary btn-sm"
@@ -383,21 +383,21 @@ onUnmounted(() => {
             <option v-for="code in programOptions" :key="code" :value="code">{{ code }}</option>
           </select>
         </div>
-        <div v-if="showAdvancedFilters" class="col-lg-2 col-md-3">
+        <div v-show="showAdvancedFilters" class="col-lg-2 col-md-3">
           <label class="form-label small" for="scolarite-promotion">Promotion</label>
           <select id="scolarite-promotion" v-model="filters.promotionId" class="form-select form-select-sm">
             <option value="">Toutes</option>
             <option v-for="promo in promotionOptions" :key="promo.id" :value="promo.id">{{ promo.label }}</option>
           </select>
         </div>
-        <div v-if="showAdvancedFilters" class="col-lg-2 col-md-3">
+        <div v-show="showAdvancedFilters" class="col-lg-2 col-md-3">
           <label class="form-label small" for="scolarite-class">Classe</label>
           <select id="scolarite-class" v-model="filters.classCode" class="form-select form-select-sm">
             <option value="">Toutes</option>
             <option v-for="code in classOptions" :key="code" :value="code">{{ code }}</option>
           </select>
         </div>
-        <div v-if="showAdvancedFilters" class="col-lg-2 col-md-3">
+        <div v-show="showAdvancedFilters" class="col-lg-2 col-md-3">
           <label class="form-label small" for="scolarite-group">Groupe</label>
           <select id="scolarite-group" v-model="filters.groupFilter" class="form-select form-select-sm">
             <option value="">Tous</option>

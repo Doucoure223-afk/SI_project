@@ -53,7 +53,12 @@ describe('AdministrationView', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = mount(AdministrationView, {
-      global: { stubs: { SkyLearnLayout: { template: '<div><slot /></div>' }, RouterLink: true } },
+      global: {
+        stubs: {
+          SkyLearnLayout: { template: '<div><nav><slot name="navigation" :close-sidebar="() => {}" /></nav><slot /></div>' },
+          RouterLink: true,
+        },
+      },
     })
     const login = wrapper.findAll('input')[0]
     const password = wrapper.findAll('input')[1]
@@ -70,11 +75,11 @@ describe('AdministrationView', () => {
     expect(wrapper.text()).toContain('Réinitialiser le mot de passe étudiant')
     expect(wrapper.text()).toContain('ENI-2026-001 — Traoré Aminata (etud)')
 
-    const writtenDocument = vi.fn()
-    const print = vi.fn()
+    const writtenDocument = vi.fn<(html: string) => void>()
+    const print = vi.fn<() => void>()
     const printWindow = {
-      document: { open: vi.fn(), write: writtenDocument, close: vi.fn() },
-      focus: vi.fn(),
+      document: { open: vi.fn<() => void>(), write: writtenDocument, close: vi.fn<() => void>() },
+      focus: vi.fn<() => void>(),
       print,
     } as unknown as Window
     const openWindow = vi.spyOn(window, 'open').mockReturnValue(printWindow)
@@ -109,7 +114,7 @@ describe('AdministrationView', () => {
     })
     expect(wrapper.text()).toContain('Mot de passe réinitialisé')
 
-    await wrapper.findAll('[role="tab"], .eni-section-tab').find((b) => b.text().includes('Dossiers étudiants'))!.trigger('click')
+    await wrapper.findAll('a, [role="tab"], .eni-section-tab').find((b) => b.text().includes('Dossiers étudiants'))!.trigger('click')
     expect(wrapper.text()).toContain('Dossiers étudiants')
     expect(wrapper.text()).toContain('Créer un dossier, vérifier les doublons et retrouver un étudiant.')
   })

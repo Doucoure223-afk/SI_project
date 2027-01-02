@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import HomeView from '../HomeView.vue'
 
 vi.mock('../../services/api', () => ({
-  getDashboard: vi.fn(),
-  authApi: { me: vi.fn() },
+  getDashboard: vi.fn<() => Promise<unknown>>(),
+  authApi: { me: vi.fn<() => Promise<unknown>>() },
 }))
 
 import { authApi, getDashboard } from '../../services/api'
