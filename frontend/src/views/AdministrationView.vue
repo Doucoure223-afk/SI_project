@@ -7,6 +7,7 @@ import PortalMismatchBanner from '../components/ui/PortalMismatchBanner.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 import IamAdminPanel from '../components/IamAdminPanel.vue'
 import NotificationCenterPanel from '../components/NotificationCenterPanel.vue'
+import StudentRecordImportPanel from '../components/StudentRecordImportPanel.vue'
 import { formatColumnLabel } from '../utils/formatters'
 import eniLogo from '../assets/eni-abt-logo.png'
 import { askConfirmation, watchFeedbackToast } from '../utils/feedback'
@@ -745,6 +746,7 @@ onMounted(async () => {
           </div>
           <p v-if="studentRecordMessage" class="alert alert-success py-2 small" role="status">{{ studentRecordMessage }}</p>
           <p v-if="studentRecordError" class="alert alert-danger py-2 small" role="alert">{{ studentRecordError }}</p>
+          <StudentRecordImportPanel @imported="refreshProvisioningLists(); loadStudentRecords()" />
           <form class="admin-record-form row g-2 align-items-end mb-3" @submit.prevent="createStudentRecord">
             <div class="col-md-2">
               <label class="form-label small" for="std-rec-nom">Nom *</label>
