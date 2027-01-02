@@ -1356,6 +1356,78 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.status === 204 ? (undefined as T) : (response.json() as Promise<T>)
 }
 
+async function requestFormData<T>(path: string, body: FormData): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(`${apiUrl}${path}`, {
+      method: 'POST',
+      headers: authorization ? { Authorization: authorization } : undefined,
+      body,
+    })
+  } catch {
+    throw new Error('Service momentanément indisponible. Vérifiez la connexion au serveur.')
+  }
+  if (!response.ok) {
+    const detail = await response.text()
+    throw new Error(extractErrorMessage(detail, response.status))
+  }
+  return response.json() as Promise<T>
+}
+
+async function requestBlob(path: string): Promise<Blob> {
+  let response: Response
+  try {
+    response = await fetch(`${apiUrl}${path}`, {
+      headers: authorization ? { Authorization: authorization } : undefined,
+    })
+  } catch {
+    throw new Error('Service momentanément indisponible. Vérifiez la connexion au serveur.')
+  }
+  if (!response.ok) {
+    const detail = await response.text()
+    throw new Error(extractErrorMessage(detail, response.status))
+  }
+  return response.blob()
+}
+
+export type StudentImportPreviewRow = {
+  lineNumber: number
+  matricule: string
+  nom: string
+  prenoms: string
+  dateNaissance: string
+  email: string
+  telephone: string
+  suggestedLogin: string | null
+  status: 'VALIDE' | 'EXISTANT' | 'ERREUR'
+  errors: string[]
+  existingAccountLogin: string | null
+}
+
+export type StudentImportPreviewResult = {
+  totalRows: number
+  validCount: number
+  errorCount: number
+  existingCount: number
+  rows: StudentImportPreviewRow[]
+}
+
+export type StudentImportCredential = {
+  matricule: string
+  nom: string
+  prenoms: string
+  login: string
+  email: string
+  initialPassword: string
+}
+
+export type StudentImportCommitResult = {
+  createdStudents: number
+  createdAccounts: number
+  skippedExisting: number
+  credentials: StudentImportCredential[]
+}
+
 export type StudentRecord = {
   id: string
   matricule: string
@@ -1466,6 +1538,24 @@ export const administrationApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  downloadStudentImportTemplate: (format: 'xlsx' | 'csv') =>
+    requestBlob(`/admin/students/import/template?format=${format}`),
+  previewStudentImport: (file: File, createAccounts: boolean) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return requestFormData<StudentImportPreviewResult>(
+      `/admin/students/import/preview?createAccounts=${createAccounts}`,
+      formData,
+    )
+  },
+  commitStudentImport: (file: File, createAccounts: boolean) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return requestFormData<StudentImportCommitResult>(
+      `/admin/students/import/commit?createAccounts=${createAccounts}`,
+      formData,
+    )
+  },
   departmentHeadMandates: () =>
     request<{
       mandates: {
